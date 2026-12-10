@@ -373,3 +373,7 @@ app/*.lscache
 g-helper-main/
 *.old
 
+
+# Build artifacts
+GHelper_v*.exe
+GHelper_v*.zip

@@ -51,7 +51,7 @@ namespace GHelper
             {
                 Dock = DockStyle.Right,
                 Text = "Reset Defaults",
-                Width = 120,
+                Width = 115,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(255, 58, 58, 58),
                 ForeColor = Color.White,
@@ -74,11 +74,37 @@ namespace GHelper
                 Program.settingsForm?.TriggerAlsUpdate();
             };
 
+            if (!SettingsForm.HasHardwareLightSensor)
+            {
+                Button btnMode = new Button
+                {
+                    Dock = DockStyle.Right,
+                    Text = AppConfig.Get("als_fallback_mode", 0) == 1 ? "Source: Solar+Screen" : "Source: Solar",
+                    Width = 145,
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.FromArgb(255, 50, 68, 58),
+                    ForeColor = Color.MediumSpringGreen,
+                    Cursor = Cursors.Hand
+                };
+                btnMode.FlatAppearance.BorderColor = Color.Gray;
+                btnMode.Click += (s, e) =>
+                {
+                    int nextMode = AppConfig.Get("als_fallback_mode", 0) == 0 ? 1 : 0;
+                    AppConfig.Set("als_fallback_mode", nextMode);
+                    btnMode.Text = nextMode == 1 ? "Source: Solar+Screen" : "Source: Solar";
+                    Program.settingsForm?.TriggerAlsUpdate();
+                    UpdateLuxLabel();
+                };
+                headerPanel.Controls.Add(btnMode);
+            }
+
             headerPanel.Controls.Add(labelCurrentLux);
             headerPanel.Controls.Add(btnReset);
 
             chartScreen = CreateChart("Screen Brightness (%) based on Room Light", 100, "screen_curve");
             chartKeyboard = CreateChart("Keyboard Backlight (0–3) based on Room Light", 3, "keyboard_curve");
+            chartScreen.Padding = new Padding(8, 8, 8, 8);
+            chartKeyboard.Padding = new Padding(8, 8, 8, 8);
 
             TableLayoutPanel layout = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2 };
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 50F));
@@ -93,14 +119,28 @@ namespace GHelper
             luxTimer.Tick += (s, e) => UpdateLuxLabel();
             luxTimer.Start();
             this.FormClosed += (s, e) => luxTimer.Dispose();
+            this.VisibleChanged += (s, e) =>
+            {
+                if (this.Visible)
+                {
+                    luxTimer.Interval = 500; // Fast when visible
+                }
+                else
+                {
+                    luxTimer.Interval = 2000; // Throttle when hidden
+                }
+            };
         }
 
         private void UpdateLuxLabel()
         {
             float lux = SettingsForm.CurrentLux;
+            string src = SettingsForm.HasHardwareLightSensor
+                ? "Hardware ALS"
+                : (AppConfig.Get("als_fallback_mode", 0) == 1 ? "Smart Solar + Screen" : "Smart Solar Schedule");
             labelCurrentLux.Text = lux >= 0
-                ? $"Room Light: {lux:F0} Lux  (Drag to move • Double-click to add • Right-click point to remove)"
-                : "Ambient Light Sensor: Active  (Drag to move • Double-click to add • Right-click point to remove)";
+                ? $"{src}: {(SettingsForm.HasHardwareLightSensor ? "" : "~")}{lux:F0} Lux  (Drag • Double-click add • Right-click remove)"
+                : $"{src}: Active  (Drag • Double-click add • Right-click remove)";
 
             UpdateChartLuxLine(chartScreen, lux);
             UpdateChartLuxLine(chartKeyboard, lux);

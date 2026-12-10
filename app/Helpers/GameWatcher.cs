@@ -37,6 +37,17 @@ namespace GHelper.Helpers
         private static int _savedCreatorMiniled = -1;
         private static int _nonCreatorStreak = 0;
 
+        private static bool _aiLlmModeActive = false;
+        private static int _savedAiPerfMode = -1;
+        private static int _nonAiStreak = 0;
+
+        public static readonly HashSet<string> AiAndLlmApps = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "ollama", "ollama_llama_server", "llama-server", "llama-cli", "llama-bench",
+            "LM Studio", "LMStudio", "koboldcpp", " koboldcpp_rocm", "koboldcpp_vulkan",
+            "Jan", "Msty", "AnythingLLM", "vllm", "text-generation-webui", "ComfyUI"
+        };
+
         private static readonly HashSet<string> DrawingAndNoteApps = new(StringComparer.OrdinalIgnoreCase)
         {
             "ONENOTE", "ONENOTEIM", "Drawboard.PDF", "DrawboardPDF", "Drawboard",
@@ -148,13 +159,16 @@ namespace GHelper.Helpers
             "WINWORD", "EXCEL", "POWERPNT", "Acrobat", "AcroRd32",
             "ONENOTE", "ONENOTEIM", "Drawboard.PDF", "DrawboardPDF", "Drawboard",
             "Journal", "Microsoft.Journal", "xournalpp", "krita", "CLIPStudioPaint",
-            "Concepts", "Rebelle", "sai2", "MediBangPaintPro", "Goodnotes", "Whiteboard", "Microsoft.Whiteboard", "ZBrush"
+            "Concepts", "Rebelle", "sai2", "MediBangPaintPro", "Goodnotes", "Whiteboard", "Microsoft.Whiteboard", "ZBrush",
+            "ollama", "ollama_llama_server", "llama-server", "llama-cli", "llama-bench",
+            "LM Studio", "LMStudio", "koboldcpp", "Jan", "Msty", "AnythingLLM", "ComfyUI", "python", "pythonw"
         };
 
         private static bool ShouldTimerRun() =>
             AppConfig.Is("auto_game_mode") ||
             AppConfig.Is("auto_pen_drawing_apps") ||
             AppConfig.Is("auto_creator_apps") ||
+            AppConfig.Is("auto_ai_llm_mode") ||
             !string.IsNullOrWhiteSpace(AppConfig.GetString("custom_app_rules", ""));
 
         public static void Init()
@@ -207,9 +221,22 @@ namespace GHelper.Helpers
             }
         }
 
+        public static void ToggleAiLlmApps(bool enable)
+        {
+            AppConfig.Set("auto_ai_llm_mode", enable ? 1 : 0);
+            if (_timer != null) _timer.Enabled = ShouldTimerRun();
+            else if (ShouldTimerRun()) Init();
+
+            if (!enable && _aiLlmModeActive)
+            {
+                RevertAiLlmMode();
+            }
+        }
+
         public static bool IsEnabled() => AppConfig.Is("auto_game_mode");
         public static bool IsPenDrawingAppsEnabled() => AppConfig.Is("auto_pen_drawing_apps");
         public static bool IsCreatorAppsEnabled() => AppConfig.Is("auto_creator_apps");
+        public static bool IsAiLlmAppsEnabled() => AppConfig.Is("auto_ai_llm_mode");
 
         private static int _isChecking = 0;
 
@@ -283,6 +310,24 @@ namespace GHelper.Helpers
                         ScreenControl.SetMiniled(restoreMiniled);
                     }
                     ScreenControl.InitScreen();
+                });
+            }
+        }
+
+        private static void RevertAiLlmMode()
+        {
+            if (!_aiLlmModeActive) return;
+            _aiLlmModeActive = false;
+            int restoreMode = _savedAiPerfMode >= 0 ? _savedAiPerfMode : AsusACPI.PerformanceBalanced;
+            _savedAiPerfMode = -1;
+            Logger.WriteLine($"AutoAiLlmMode: Reverting to mode {restoreMode}.");
+
+            if (Program.settingsForm != null && !Program.settingsForm.IsDisposed && Program.settingsForm.IsHandleCreated)
+            {
+                Program.settingsForm.BeginInvoke(delegate
+                {
+                    Program.modeControl.SetPerformanceMode(restoreMode);
+                    Program.toast?.RunToast("AI / LLM Mode: Reverted to " + Modes.GetName(restoreMode));
                 });
             }
         }
@@ -387,19 +432,22 @@ namespace GHelper.Helpers
                         {
                             _savedCreatorMiniled = AppConfig.Get("miniled", 1);
                             _creatorModeActive = true;
-                            Logger.WriteLine($"AutoCreatorApps: Detected '{procName}'. Activating 512-Zone Mini-LED + Max Refresh.");
+                            bool hasMiniled = ScreenControl.IsMiniledSupported();
+                            Logger.WriteLine($"AutoCreatorApps: Detected '{procName}'. Activating {(hasMiniled ? "512-Zone Mini-LED + " : "")}Max Refresh.");
                             if (Program.settingsForm != null && !Program.settingsForm.IsDisposed && Program.settingsForm.IsHandleCreated)
                             {
                                 Program.settingsForm.BeginInvoke(delegate
                                 {
-                                    if (_savedCreatorMiniled == 0)
+                                    if (hasMiniled && _savedCreatorMiniled == 0)
                                     {
                                         AppConfig.Set("miniled", 1);
                                         ScreenControl.SetMiniled(1);
                                         ScreenControl.InitScreen();
                                     }
                                     ScreenControl.SetScreen(frequency: ScreenControl.MAX_REFRESH, overdrive: 1);
-                                    Program.toast?.RunToast($"Creator Profile: {procName} (512Z Mini-LED)", ToastIcon.BrightnessUp);
+                                    int maxHz = AppConfig.Get("max_frequency", 165);
+                                    string displayDesc = hasMiniled ? "512Z Mini-LED" : $"{maxHz}Hz + Overdrive";
+                                    Program.toast?.RunToast($"Creator Profile: {procName} ({displayDesc})", ToastIcon.BrightnessUp);
                                 });
                             }
                         }
@@ -409,6 +457,48 @@ namespace GHelper.Helpers
                         if (++_nonCreatorStreak >= 4)
                         {
                             RevertCreatorMode();
+                        }
+                    }
+                }
+
+                // 2b. Check Strix Halo / Flow Z13 AI & Local LLM Workload Booster (Auto RAM Trim + Sustained APU Power without 180Hz display drain)
+                if (AppConfig.Is("auto_ai_llm_mode"))
+                {
+                    bool isAiForeground = AiAndLlmApps.Contains(procName) ||
+                                          windowTitle.Contains("LM Studio", StringComparison.OrdinalIgnoreCase) ||
+                                          windowTitle.Contains("Ollama", StringComparison.OrdinalIgnoreCase) ||
+                                          windowTitle.Contains("AnythingLLM", StringComparison.OrdinalIgnoreCase);
+
+                    if (isAiForeground)
+                    {
+                        _nonAiStreak = 0;
+                        if (!_aiLlmModeActive)
+                        {
+                            _savedAiPerfMode = Modes.GetCurrent();
+                            _aiLlmModeActive = true;
+                            Logger.WriteLine($"AutoAiLlmMode: Detected AI/LLM workload '{procName}'. Trimming Standby RAM and engaging sustained APU power.");
+                            Task.Run(() => MemoryCleaner.TrimWorkingSet(pid));
+                            if (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online &&
+                                Program.settingsForm != null && !Program.settingsForm.IsDisposed && Program.settingsForm.IsHandleCreated)
+                            {
+                                Program.settingsForm.BeginInvoke(delegate
+                                {
+                                    if (Modes.GetCurrent() != AsusACPI.PerformanceTurbo)
+                                        Program.modeControl.SetPerformanceMode(AsusACPI.PerformanceTurbo);
+                                    Program.toast?.RunToast($"AI / LLM Booster: {procName} (RAM Trimmed • Sustained APU Power)");
+                                });
+                            }
+                            else
+                            {
+                                Program.toast?.RunToast($"AI / LLM Booster: {procName} (Standby RAM Trimmed)");
+                            }
+                        }
+                    }
+                    else if (_aiLlmModeActive)
+                    {
+                        if (++_nonAiStreak >= 6)
+                        {
+                            RevertAiLlmMode();
                         }
                     }
                 }
@@ -443,9 +533,11 @@ namespace GHelper.Helpers
                             int targetMode = isIndie ? AsusACPI.PerformanceSilent
                                            : isCustomBalanced ? AsusACPI.PerformanceBalanced
                                            : AsusACPI.PerformanceTurbo;
+                            bool hasMiniled = ScreenControl.IsMiniledSupported();
+                            int maxHz = AppConfig.Get("max_frequency", 165);
                             string profileLabel = isIndie ? "Silent • 35W Indie Cap"
-                                                : isCustomBalanced ? "Balanced • 512Z"
-                                                : "Turbo • 512Z HDR";
+                                                : isCustomBalanced ? (hasMiniled ? "Balanced • 512Z" : $"Balanced • {maxHz}Hz")
+                                                : (hasMiniled ? "Turbo • 512Z HDR" : $"Turbo • {maxHz}Hz");
 
                             Logger.WriteLine($"AutoGameMode: Detected '{procName}' (PID {pid}, Title: '{windowTitle}'). Activating {profileLabel}.");
 
@@ -464,13 +556,15 @@ namespace GHelper.Helpers
                                     Program.modeControl.SetPerformanceMode(targetMode);
                                     if (isIndie)
                                     {
-                                        // Cap APU SPL/SPPT to 35W for cool, near-0 RPM silent indie gaming
+                                        // Cap APU SPL/SPPT/FPPT to 35W for cool, near-0 RPM silent indie gaming
                                         Program.acpi.DeviceSet(AsusACPI.PPT_APUA0, 35, "IndieCapA0");
                                         Program.acpi.DeviceSet(AsusACPI.PPT_APUA3, 35, "IndieCapA3");
+                                        if (Program.acpi.IsSupported(AsusACPI.PPT_APUC1))
+                                            Program.acpi.DeviceSet(AsusACPI.PPT_APUC1, 35, "IndieCapC1");
                                     }
                                     else if (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online)
                                     {
-                                        if (AppConfig.IsNotFalse("auto_game_miniled") && _savedGameMiniled == 0)
+                                        if (hasMiniled && AppConfig.IsNotFalse("auto_game_miniled") && _savedGameMiniled == 0)
                                         {
                                             AppConfig.Set("miniled", 1);
                                             ScreenControl.SetMiniled(1);

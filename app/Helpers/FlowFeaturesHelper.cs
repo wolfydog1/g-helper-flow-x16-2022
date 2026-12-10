@@ -82,8 +82,7 @@ namespace GHelper.Helpers
         public static bool NeedsBackgroundSensorPolling() =>
             GetTrayMode() != TrayTelemetryMode.DefaultLogo ||
             AppConfig.Is("thermal_alert_enabled") ||
-            AppConfig.Is("battery_alert_enabled") ||
-            AppConfig.Is("show_main_sparkline");
+            AppConfig.Is("battery_alert_enabled");
 
         public static void SetTrayMode(TrayTelemetryMode mode)
         {
@@ -352,50 +351,73 @@ namespace GHelper.Helpers
                 _hasSnapshot = true;
             }
 
+            bool hasMiniled = ScreenControl.IsMiniledSupported();
+            int maxHz = AppConfig.Get("max_frequency", 165);
+
             switch (preset)
             {
                 case ScenarioPreset.Gaming:
                     _activeScenarioName = "Gaming Unleashed";
                     Program.modeControl.SetPerformanceMode(AsusACPI.PerformanceTurbo);
-                    AppConfig.Set("miniled", 1);
-                    ScreenControl.SetMiniled(1);
+                    if (hasMiniled)
+                    {
+                        AppConfig.Set("miniled", 1);
+                        ScreenControl.SetMiniled(1);
+                    }
                     ScreenControl.SetScreen(frequency: ScreenControl.MAX_REFRESH, overdrive: 1);
                     VisualControl.SetGamut((int)VisualControl.GetDefaultGamut());
                     TouchscreenHelper.SetMode(TouchPenMode.TouchAndPen);
                     Program.settingsForm?.SyncTouchPenMode(TouchPenMode.TouchAndPen);
-                    Program.toast?.RunToast("Scenario: Gaming (Turbo • Max Hz • 512Z Mini-LED)", ToastIcon.Controller);
+                    Program.toast?.RunToast(hasMiniled
+                        ? $"Scenario: Gaming (Turbo • {maxHz}Hz • 512Z Mini-LED)"
+                        : $"Scenario: Gaming (Turbo • {maxHz}Hz • Overdrive)", ToastIcon.Controller);
                     break;
 
                 case ScenarioPreset.CreatorHDR:
                     _activeScenarioName = "HDR Creator Studio";
                     Program.modeControl.SetPerformanceMode(AsusACPI.PerformanceBalanced);
                     if (!ScreenCCD.GetHDRStatus()) ScreenCCD.SetHDRStatus(true);
-                    AppConfig.Set("miniled", 1);
-                    ScreenControl.SetMiniled(1);
+                    if (hasMiniled)
+                    {
+                        AppConfig.Set("miniled", 1);
+                        ScreenControl.SetMiniled(1);
+                    }
                     ScreenControl.SetScreen(frequency: ScreenControl.MAX_REFRESH, overdrive: 1);
                     VisualControl.SetGamut((int)SplendidGamut.DCIP3);
-                    Program.toast?.RunToast("Scenario: Creator (Balanced • HDR • 512Z • DCI-P3)", ToastIcon.BrightnessUp);
+                    Program.toast?.RunToast(hasMiniled
+                        ? "Scenario: Creator (Balanced • HDR • 512Z • DCI-P3)"
+                        : $"Scenario: Creator (Balanced • HDR • {maxHz}Hz • DCI-P3)", ToastIcon.BrightnessUp);
                     break;
 
                 case ScenarioPreset.SilentStudy:
                     _activeScenarioName = "Silent Study / Eco";
                     Program.modeControl.SetPerformanceMode(AsusACPI.PerformanceSilent);
                     if (ScreenCCD.GetHDRStatus()) ScreenCCD.SetHDRStatus(false);
-                    AppConfig.Set("miniled", 0);
-                    ScreenControl.SetMiniled(0);
+                    if (hasMiniled)
+                    {
+                        AppConfig.Set("miniled", 0);
+                        ScreenControl.SetMiniled(0);
+                    }
                     ScreenControl.SetScreen(frequency: ScreenControl.MIN_RATE, overdrive: 0);
-                    Program.toast?.RunToast("Scenario: Silent Study (Silent • 60Hz • 1Z Clarity)", ToastIcon.Battery);
+                    Program.toast?.RunToast(hasMiniled
+                        ? "Scenario: Silent Study (Silent • 60Hz • 1Z Clarity)"
+                        : "Scenario: Silent Study (Silent • 60Hz • Eco)", ToastIcon.Battery);
                     break;
 
                 case ScenarioPreset.TabletNote:
                     _activeScenarioName = "Tablet / Stylus Note";
                     Program.modeControl.SetPerformanceMode(AsusACPI.PerformanceSilent);
-                    AppConfig.Set("miniled", 0);
-                    ScreenControl.SetMiniled(0);
+                    if (hasMiniled)
+                    {
+                        AppConfig.Set("miniled", 0);
+                        ScreenControl.SetMiniled(0);
+                    }
                     TouchscreenHelper.SetMode(TouchPenMode.PenOnly);
                     Program.settingsForm?.SyncTouchPenMode(TouchPenMode.PenOnly);
                     if (AutoRotationControl.IsSupported()) AutoRotationControl.SetAutoRotation(true);
-                    Program.toast?.RunToast("Scenario: Stylus Note (Silent • Pen-Only • 1Z)", ToastIcon.Touchpad);
+                    Program.toast?.RunToast(hasMiniled
+                        ? "Scenario: Stylus Note (Silent • Pen-Only • 1Z)"
+                        : "Scenario: Stylus Note (Silent • Pen-Only • Auto-Rotate)", ToastIcon.Touchpad);
                     break;
             }
 
@@ -431,11 +453,14 @@ namespace GHelper.Helpers
                     return;
                 }
 
+                string modelTag = AppConfig.GetModelShort().Replace(" ", "_").Replace("/", "-");
+                if (string.IsNullOrWhiteSpace(modelTag)) modelTag = "ROG_Flow";
+
                 using var sfd = new SaveFileDialog
                 {
                     Title = "Export G-Helper Settings & Profiles Backup",
                     Filter = "G-Helper Backup (*.json)|*.json",
-                    FileName = $"GHelper_FlowX16_Backup_{DateTime.Now:yyyy-MM-dd}.json"
+                    FileName = $"GHelper_{modelTag}_Backup_{DateTime.Now:yyyy-MM-dd}.json"
                 };
 
                 if (sfd.ShowDialog(owner) == DialogResult.OK)
@@ -1040,6 +1065,24 @@ namespace GHelper.Helpers
             _instance.PresentBar(postureName);
         }
 
+        public static void TogglePostureBar(string postureName = "")
+        {
+            if (Program.settingsForm == null || Program.settingsForm.IsDisposed || !Program.settingsForm.IsHandleCreated) return;
+            if (Program.settingsForm.InvokeRequired)
+            {
+                Program.settingsForm.BeginInvoke(() => TogglePostureBar(postureName));
+                return;
+            }
+
+            if (_instance != null && !_instance.IsDisposed && _instance.Visible)
+            {
+                _instance._hideTimer.Stop();
+                _instance.Hide();
+                return;
+            }
+            ShowPostureBar(postureName);
+        }
+
         private PostureOsdForm()
         {
             FormBorderStyle = FormBorderStyle.None;
@@ -1180,11 +1223,22 @@ namespace GHelper.Helpers
 
             _btnMiniled = MakeBtn("Mini-LED", (s, e) =>
             {
-                int cur = AppConfig.Get("miniled", 1);
-                int next = cur == 1 ? 0 : 1;
-                AppConfig.Set("miniled", next);
-                ScreenControl.SetMiniled(next);
-                ScreenControl.InitScreen();
+                if (ScreenControl.IsMiniledSupported())
+                {
+                    int cur = AppConfig.Get("miniled", 1);
+                    int next = cur == 1 ? 0 : 1;
+                    AppConfig.Set("miniled", next);
+                    ScreenControl.SetMiniled(next);
+                    ScreenControl.InitScreen();
+                }
+                else
+                {
+                    var laptopScreen = ScreenNative.FindLaptopScreen();
+                    int curHz = ScreenNative.GetRefreshRate(laptopScreen);
+                    int targetHz = curHz > ScreenControl.MIN_RATE ? ScreenControl.MIN_RATE : ScreenControl.MAX_REFRESH;
+                    ScreenControl.SetAutoRefresh(0);
+                    ScreenControl.SetScreen(frequency: targetHz);
+                }
             });
 
             _btnOsk = MakeBtn("🎹 OSK", (s, e) =>
@@ -1303,9 +1357,21 @@ namespace GHelper.Helpers
             _btnMode.Text = mode == AsusACPI.PerformanceSilent ? "🍃 Silent" : $"⚡ {Modes.GetCurrentName()}";
             _btnMode.Activated = mode == AsusACPI.PerformanceSilent;
 
-            int mled = AppConfig.Get("miniled", 1);
-            _btnMiniled.Text = mled == 1 ? "🔆 512-Zone" : "🔅 1-Zone";
-            _btnMiniled.Activated = mled == 1;
+            if (ScreenControl.IsMiniledSupported())
+            {
+                int mled = AppConfig.Get("miniled", 1);
+                _btnMiniled.Text = mled == 1 ? "🔆 512-Zone" : "🔅 1-Zone";
+                _btnMiniled.Activated = mled == 1;
+            }
+            else
+            {
+                var laptopScreen = ScreenNative.FindLaptopScreen();
+                int curHz = ScreenNative.GetRefreshRate(laptopScreen);
+                int maxHz = AppConfig.Get("max_frequency", 180);
+                bool highHz = curHz > ScreenControl.MIN_RATE;
+                _btnMiniled.Text = highHz ? $"🚀 {(curHz > 0 ? curHz : maxHz)}Hz" : $"🔋 {ScreenControl.MIN_RATE}Hz";
+                _btnMiniled.Activated = highHz;
+            }
 
             _btnPin.Activated = _isPinned;
             _btnPin.BorderColor = _isPinned ? Color.FromArgb(255, 190, 40) : Color.FromArgb(58, 174, 239);
@@ -1324,14 +1390,14 @@ namespace GHelper.Helpers
 
     public class MainSparklinePanel : Panel
     {
-        // 0 = CPU & GPU Temps, 1 = Battery Wattage, 2 = Session Battery Estimator & Stats
+        // 0 = CPU & GPU Temps, 1 = Battery Wattage, 2 = Session Battery Estimator & Stats, 3 = Unified RAM & VRAM Bar
         private int _displayMode = 0;
 
         public MainSparklinePanel()
         {
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = 36;
+            Height = 38;
             Dock = DockStyle.Top;
             Margin = new Padding(6, 2, 6, 4);
             Cursor = Cursors.Hand;
@@ -1347,7 +1413,7 @@ namespace GHelper.Helpers
                 }
                 if (e.Button == MouseButtons.Left)
                 {
-                    _displayMode = (_displayMode + 1) % 3;
+                    _displayMode = (_displayMode + 1) % 4;
                     Invalidate();
                 }
             };
@@ -1363,22 +1429,86 @@ namespace GHelper.Helpers
             Rectangle rect = new Rectangle(1, 1, Width - 3, Height - 3);
             if (rect.Width <= 10 || rect.Height <= 6) return;
 
-            using (var bgBrush = new SolidBrush(RForm.buttonSecond))
+            int radius = Math.Min(RForm.CurrentButtonRadius, 8);
+            Color topBg = Color.FromArgb(255,
+                Math.Min(255, RForm.buttonSecond.R + 6),
+                Math.Min(255, RForm.buttonSecond.G + 6),
+                Math.Min(255, RForm.buttonSecond.B + 8));
+            using (var bgBrush = new LinearGradientBrush(rect, topBg, RForm.buttonSecond, LinearGradientMode.Vertical))
             using (var borderPen = new Pen(RForm.borderMain, 1f))
-            using (var path = RComboBox.RoundedRect(rect, Math.Min(RForm.CurrentButtonRadius, 8), Math.Min(RForm.CurrentButtonRadius, 8)))
+            using (var path = RComboBox.RoundedRect(rect, radius, radius))
             {
                 g.FillPath(bgBrush, path);
                 g.DrawPath(borderPen, path);
             }
 
+            // Mode Indicator Pills (top-right corner)
+            int pillRight = Width - 10;
+            for (int m = 3; m >= 0; m--)
+            {
+                bool activePill = (m == _displayMode);
+                int pw = activePill ? 10 : 5;
+                using var pBrush = new SolidBrush(activePill ? RForm.colorStandard : Color.FromArgb(80, RForm.foreMain));
+                g.FillRectangle(pBrush, pillRight - pw, 6, pw, 3);
+                pillRight -= (pw + 3);
+            }
+
             if (_displayMode == 2)
             {
-                using var f1 = new Font(RForm.CurrentFontFamily, 7.8f, FontStyle.Bold);
-                using var f2 = new Font(RForm.CurrentFontFamily, 7.4f, FontStyle.Regular);
+                using var f1 = ControlHelper.GetCachedFont(RForm.CurrentFontFamily, 7.8f, FontStyle.Bold, GraphicsUnit.Point);
+                using var f2 = ControlHelper.GetCachedFont(RForm.CurrentFontFamily, 7.4f, FontStyle.Regular, GraphicsUnit.Point);
                 using var b1 = new SolidBrush(RForm.foreMain);
                 using var b2 = new SolidBrush(Color.FromArgb(190, RForm.foreMain));
                 g.DrawString(BatterySessionTracker.GetSparklineSummaryLine1(), f1, b1, new PointF(8f, 3f));
-                g.DrawString(BatterySessionTracker.GetSparklineSummaryLine2(), f2, b2, new PointF(8f, 18f));
+                g.DrawString(BatterySessionTracker.GetSparklineSummaryLine2(), f2, b2, new PointF(8f, 19f));
+                return;
+            }
+
+            if (_displayMode == 3)
+            {
+                int ramUsedMb = HardwareControl.ramUsedMb ?? 0;
+                int ramPct = HardwareControl.ramUsage ?? 0;
+                int vramUsedMb = HardwareControl.vramUsedMb ?? 0;
+                int vramPct = HardwareControl.vramUsage ?? 0;
+                int vramTotalMb = (vramUsedMb > 0 && vramPct > 0) ? (int)Math.Round(vramUsedMb * 100.0 / vramPct) : 0;
+
+                string ramStr = ramUsedMb > 0 ? $"RAM: {ramUsedMb / 1024.0:F1} GB ({ramPct}%)" : "RAM: --";
+                string vramStr = vramTotalMb > 0
+                    ? $"VRAM: {vramUsedMb / 1024.0:F1} / {vramTotalMb / 1024.0:F1} GB"
+                    : (Program.acpi != null && AppConfig.IsZ13() ? $"UMA Target: {AppConfig.Get("vram_target_gb", 0)} GB" : "");
+                string header = string.IsNullOrEmpty(vramStr) ? ramStr : $"{ramStr}   •   {vramStr}";
+
+                using var fMem = ControlHelper.GetCachedFont(RForm.CurrentFontFamily, 7.8f, FontStyle.Bold, GraphicsUnit.Point);
+                using var bMem = new SolidBrush(RForm.foreMain);
+                g.DrawString(header, fMem, bMem, new PointF(8f, 3f));
+
+                int barX = 8;
+                int barY = 22;
+                int barW = Width - 18;
+                int barH = 9;
+                using var trackBrush = new SolidBrush(RForm.chartGrid);
+                g.FillRectangle(trackBrush, barX, barY, barW, barH);
+
+                float ramRatio = Math.Clamp(ramPct / 100f, 0f, 1f);
+                int ramFillW = (int)Math.Round(barW * ramRatio);
+                if (ramFillW > 1)
+                {
+                    Color cRam = ramPct >= 85 ? RForm.colorTurbo : (ramPct >= 70 ? RForm.colorCustom : RForm.colorStandard);
+                    using var ramBrush = new LinearGradientBrush(new Rectangle(barX, barY, Math.Max(2, ramFillW), barH),
+                        Color.FromArgb(230, cRam), Color.FromArgb(170, cRam), LinearGradientMode.Horizontal);
+                    g.FillRectangle(ramBrush, barX, barY, ramFillW, barH);
+                }
+
+                if (vramTotalMb > 0 && vramUsedMb > 0)
+                {
+                    float vramRatio = Math.Clamp((float)vramUsedMb / vramTotalMb, 0f, 1f);
+                    int vramFillW = (int)Math.Round(barW * vramRatio);
+                    if (vramFillW > 1)
+                    {
+                        using var vramBrush = new SolidBrush(Color.FromArgb(220, RForm.colorEco));
+                        g.FillRectangle(vramBrush, barX, barY + barH - 3, vramFillW, 3);
+                    }
+                }
                 return;
             }
 
@@ -1397,14 +1527,14 @@ namespace GHelper.Helpers
                 summary = $"Power Draw (60s)  •  {(rate >= 0 ? "+" : "")}{rate:0.0}W";
             }
 
-            using var font = new Font(RForm.CurrentFontFamily, 8f, FontStyle.Regular);
+            using var font = ControlHelper.GetCachedFont(RForm.CurrentFontFamily, 8f, FontStyle.Regular, GraphicsUnit.Point);
             using var textBrush = new SolidBrush(RForm.foreMain);
             g.DrawString(summary, font, textBrush, new PointF(8f, 3f));
 
             if (count < 2) return;
 
             int chartLeft = 8;
-            int chartRight = Width - 10;
+            int chartRight = Width - 12;
             int chartW = chartRight - chartLeft;
             int chartTop = 18;
             int chartBottom = Height - 5;
@@ -1412,16 +1542,16 @@ namespace GHelper.Helpers
 
             if (_displayMode == 0)
             {
-                DrawLineSeries(g, cpu, count, 35f, 95f, chartLeft, chartTop, chartW, chartH, Color.FromArgb(220, 58, 174, 239));
-                DrawLineSeries(g, gpu, count, 35f, 95f, chartLeft, chartTop, chartW, chartH, Color.FromArgb(220, 6, 180, 138));
+                DrawLineSeries(g, gpu, count, 35f, 95f, chartLeft, chartTop, chartW, chartH, Color.FromArgb(225, 6, 180, 138), fillArea: true);
+                DrawLineSeries(g, cpu, count, 35f, 95f, chartLeft, chartTop, chartW, chartH, Color.FromArgb(235, 58, 174, 239), fillArea: true);
             }
             else
             {
-                DrawLineSeries(g, bat, count, 0f, 65f, chartLeft, chartTop, chartW, chartH, Color.FromArgb(230, 255, 170, 30));
+                DrawLineSeries(g, bat, count, 0f, 65f, chartLeft, chartTop, chartW, chartH, Color.FromArgb(235, 255, 170, 30), fillArea: true);
             }
         }
 
-        private static void DrawLineSeries(Graphics g, float[] data, int count, float minVal, float maxVal, int left, int top, int width, int height, Color color)
+        private static void DrawLineSeries(Graphics g, float[] data, int count, float minVal, float maxVal, int left, int top, int width, int height, Color color, bool fillArea = false)
         {
             PointF[] pts = new PointF[count];
             float range = Math.Max(1f, maxVal - minVal);
@@ -1432,8 +1562,28 @@ namespace GHelper.Helpers
                 float y = top + height - (norm * height);
                 pts[i] = new PointF(x, y);
             }
+
+            if (fillArea && count >= 2)
+            {
+                PointF[] poly = new PointF[count + 2];
+                Array.Copy(pts, 0, poly, 0, count);
+                poly[count] = new PointF(pts[count - 1].X, top + height);
+                poly[count + 1] = new PointF(pts[0].X, top + height);
+                using var areaBrush = new LinearGradientBrush(
+                    new Rectangle(left, top - 1, Math.Max(2, width), height + 2),
+                    Color.FromArgb(52, color),
+                    Color.FromArgb(4, color),
+                    LinearGradientMode.Vertical);
+                g.FillPolygon(areaBrush, poly);
+            }
+
             using var pen = new Pen(color, 1.6f);
             g.DrawLines(pen, pts);
+
+            // Live endpoint dot
+            PointF lastPt = pts[count - 1];
+            using var dotBrush = new SolidBrush(color);
+            g.FillEllipse(dotBrush, lastPt.X - 2.2f, lastPt.Y - 2.2f, 4.4f, 4.4f);
         }
     }
 
@@ -1449,13 +1599,22 @@ namespace GHelper.Helpers
         private readonly TextBox _txtApp;
         private readonly RComboBox _comboTier;
 
-        private static readonly (string key, string label)[] ProfileTiers = new[]
+        private static (string key, string label)[] GetProfileTiers()
         {
-            ("silent_35w", "🍃 Indie / 2D Game  ➔  Silent + 35W CPU Cap (0 RPM Quiet)"),
-            ("balanced_512z", "🎨 Creative / Studio  ➔  Balanced + 512-Zone Mini-LED"),
-            ("turbo_512z", "🚀 Heavy AAA Game  ➔  Turbo + 512-Zone + 165Hz Overdrive"),
-            ("ignore", "🚫 Exclude / Ignore  ➔  Keep Current Desktop Profile")
-        };
+            bool hasMiniled = ScreenControl.IsMiniledSupported();
+            int maxHz = AppConfig.Get("max_frequency", 165);
+            return new[]
+            {
+                ("silent_35w", "🍃 Indie / 2D Game  ➔  Silent + 35W CPU Cap (0 RPM Quiet)"),
+                ("balanced_512z", hasMiniled
+                    ? "🎨 Creative / Studio  ➔  Balanced + 512-Zone Mini-LED"
+                    : $"🎨 Creative / Studio  ➔  Balanced + {maxHz}Hz + Overdrive"),
+                ("turbo_512z", hasMiniled
+                    ? $"🚀 Heavy AAA Game  ➔  Turbo + 512-Zone + {maxHz}Hz Overdrive"
+                    : $"🚀 Heavy AAA Game  ➔  Turbo + {maxHz}Hz + Overdrive"),
+                ("ignore", "🚫 Exclude / Ignore  ➔  Keep Current Desktop Profile")
+            };
+        }
 
         public static void ShowManager(Form? owner = null)
         {
@@ -1584,7 +1743,8 @@ namespace GHelper.Helpers
                 Dock = DockStyle.Fill,
                 DropDownStyle = ComboBoxStyle.DropDownList
             };
-            foreach (var (_, label) in ProfileTiers) _comboTier.Items.Add(label);
+            var tiers = GetProfileTiers();
+            foreach (var (_, label) in tiers) _comboTier.Items.Add(label);
             _comboTier.SelectedIndex = 0;
 
             rowTier.Controls.Add(lblTier, 0, 0);
@@ -1645,8 +1805,9 @@ namespace GHelper.Helpers
             {
                 string proc = Path.GetFileNameWithoutExtension(_txtApp.Text.Trim());
                 if (string.IsNullOrEmpty(proc)) return;
-                int idx = Math.Clamp(_comboTier.SelectedIndex, 0, ProfileTiers.Length - 1);
-                GameWatcher.SetCustomAppRule(proc, ProfileTiers[idx].key);
+                var tiers = GetProfileTiers();
+                int idx = Math.Clamp(_comboTier.SelectedIndex, 0, tiers.Length - 1);
+                GameWatcher.SetCustomAppRule(proc, tiers[idx].key);
                 _txtApp.Clear();
                 RefreshList();
             };
@@ -1674,14 +1835,16 @@ namespace GHelper.Helpers
         private void RefreshList()
         {
             _listRules.Items.Clear();
+            bool hasMiniled = ScreenControl.IsMiniledSupported();
+            int maxHz = AppConfig.Get("max_frequency", 165);
             var rules = GameWatcher.GetCustomAppRules();
             foreach (var kv in rules)
             {
                 string friendly = kv.Value switch
                 {
                     "silent_35w" => "🍃 Silent + 35W CPU Cap (0 RPM Quiet)",
-                    "balanced_512z" => "🎨 Balanced + 512-Zone Mini-LED",
-                    "turbo_512z" => "🚀 Turbo + 512-Zone + 165Hz",
+                    "balanced_512z" => hasMiniled ? "🎨 Balanced + 512-Zone Mini-LED" : $"🎨 Balanced + {maxHz}Hz + Overdrive",
+                    "turbo_512z" => hasMiniled ? $"🚀 Turbo + 512-Zone + {maxHz}Hz" : $"🚀 Turbo + {maxHz}Hz + Overdrive",
                     "ignore" => "🚫 Excluded (Keep Desktop Profile)",
                     _ => kv.Value
                 };

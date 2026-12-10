@@ -23,6 +23,17 @@ namespace GHelper.UI
         private Rectangle swatch2Rect = Rectangle.Empty;
         private bool pressedSwatch2;
 
+        internal int GetSwatchReservedWidth()
+        {
+            int count = (swatchColor.HasValue && swatchColor.Value.A > 0 ? 1 : 0)
+                      + (swatchColor2.HasValue && swatchColor2.Value.A > 0 ? 1 : 0);
+            if (count == 0) return 0;
+            int size = (int)Math.Round(Height * 0.42f);
+            int margin = Math.Max(4, (Height - size) / 2);
+            int gap = Math.Max(3, (int)Math.Round(margin * 0.45f));
+            return margin + count * size + (count - 1) * gap + 4;
+        }
+
         protected override void OnPaint(PaintEventArgs pevent)
         {
             base.OnPaint(pevent);
@@ -31,15 +42,15 @@ namespace GHelper.UI
             if (!swatchColor.HasValue && !swatchColor2.HasValue) return;
 
             Rectangle rect = ClientRectangle;
-            int size = (int)Math.Round(rect.Height * 0.45f);
-            int margin = (rect.Height - size) / 2;
+            int size = (int)Math.Round(rect.Height * 0.42f);
+            int margin = Math.Max(4, (rect.Height - size) / 2);
             if (size <= 0) return;
-            int radius = (int)Math.Round(pevent.Graphics.DpiX / 192.0f * BorderRadius, MidpointRounding.AwayFromZero);
+            int radius = Math.Max(2, (int)Math.Round(pevent.Graphics.DpiX / 192.0f * 4, MidpointRounding.AwayFromZero));
 
             var g = pevent.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            int gap = (int)Math.Round(margin * 0.6f);
+            int gap = Math.Max(3, (int)Math.Round(margin * 0.45f));
             int x = rect.Width - margin - size;
             if (swatchColor.HasValue && swatchColor.Value.A > 0)
             {

@@ -643,6 +643,8 @@ namespace GHelper.Input
                     action = "visual";
                 if (name == "fne")
                     action = "calculator";
+                if (name == "cc")
+                    action = (tabletMode || tentMode) ? "posturebar" : "ghelper";
             }
 
             switch (action)
@@ -778,6 +780,12 @@ namespace GHelper.Input
                         long freedMB = MemoryCleaner.TrimWorkingSet();
                         Program.toast.RunToast($"RAM Trimmed: Freed ~{freedMB} MB");
                     });
+                    break;
+                case "posturebar":
+                    Program.settingsForm?.BeginInvoke(() => PostureOsdForm.TogglePostureBar());
+                    break;
+                case "osk":
+                    OnScreenKeyboard.Show();
                     break;
                 default:
                     break;
@@ -998,8 +1006,9 @@ namespace GHelper.Input
 
             int rawTablet = Program.acpi.DeviceGet(AsusACPI.TabletState);
             int slateState = Program.acpi.DeviceGet(AsusACPI.SlateMode);
+            bool kbConnected = !AppConfig.IsZ13() || AsusHid.IsKeyboardConnected();
 
-            // Determine if the screen is folded completely open into tablet mode:
+            // Determine if the device is in tablet mode:
             // AsusACPI.TabletState:
             //   0 = Tablet_Notebook: Clamshell laptop mode
             //   1 = Tablet_Tablet: Screen folded completely open 360° into a slate/tablet
@@ -1007,9 +1016,17 @@ namespace GHelper.Input
             //   3 = Tablet_Rotated: Stand mode (keyboard facing down)
             // On convertibles like Flow X16 (GV601) and Flow X13 (GV301/GV302),
             // rawTablet == 1 indicates the screen is folded completely open (Tablet mode).
-            // On detachable tablets like Flow Z13 (GZ301), slateState == 1 indicates keyboard is detached.
+            // On detachable tablets like Flow Z13 (GZ301/GZ302):
+            //   - TabletState may return 0 even when detached, and SlateMode (0x00120063) returns 1 in laptop mode on GZ302.
+            //   - The detachable RGB folio keyboard is USB HID PID 0x1A30 (checked via AsusHid.IsKeyboardConnected()),
+            //     and Win32 SM_CONVERTIBLESLATEMODE (0x2003) returns 0 in tablet/slate mode.
             bool isTablet;
-            if (rawTablet >= 0)
+            if (AppConfig.IsDetachableKeyboard())
+            {
+                bool winSlate = NativeMethods.GetSystemMetrics(0x2003) == 0;
+                isTablet = !lidClose && (rawTablet == AsusACPI.Tablet_Tablet || rawTablet == AsusACPI.Tablet_Rotated || !kbConnected || winSlate);
+            }
+            else if (rawTablet >= 0)
             {
                 isTablet = rawTablet == AsusACPI.Tablet_Tablet;
             }
@@ -1026,20 +1043,20 @@ namespace GHelper.Input
             tabletMode = isTablet;
 
             bool touchpadState = GetTouchpadState();
-            Logger.WriteLine($"Tablet: {isTablet} (raw: {rawTablet}) | SlateMode: {slateState} | Touchpad: {touchpadState}");
+            Logger.WriteLine($"Tablet: {isTablet} (raw: {rawTablet}) | SlateMode: {slateState} | KbConnected: {kbConnected} | Touchpad: {touchpadState}");
 
             // Set Windows 11 built-in tablet mode:
-            // When folded completely open (isTablet == true), Windows engages built-in tablet mode (ConvertibleSlateMode: 0).
-            // When in standard laptop clamshell (isTablet == false), Windows restores desktop mode (ConvertibleSlateMode: 1).
+            // When folded completely open or keyboard detached (isTablet == true), Windows engages built-in tablet mode (ConvertibleSlateMode: 0).
+            // When in standard laptop mode (isTablet == false), Windows restores desktop mode (ConvertibleSlateMode: 1).
             SetWindowsTabletMode(isTablet);
 
             // Touchpad and Keyboard Backlight control:
-            // In tablet mode (folded 360° completely open), disable the physical touchpad and turn off keyboard backlight
+            // In tablet mode, disable the physical touchpad (if keyboard is still physically attached) and turn off keyboard backlight
             // so touching the back of the device does not trigger accidental clicks or waste battery.
             // When returning to laptop mode, re-enable the touchpad (if disabled by tablet mode) and restore backlight.
             if (isTablet)
             {
-                if (touchpadState)
+                if (touchpadState && kbConnected)
                 {
                     touchpadDisabledByTablet = true;
                     ToggleTouchpad();
@@ -1048,7 +1065,7 @@ namespace GHelper.Input
             }
             else
             {
-                if (!touchpadState && (touchpadDisabledByTablet || !AppConfig.Is("touchpad_off")))
+                if (!touchpadState && kbConnected && (touchpadDisabledByTablet || !AppConfig.Is("touchpad_off")))
                 {
                     ToggleTouchpad();
                     touchpadDisabledByTablet = false;
@@ -1062,6 +1079,7 @@ namespace GHelper.Input
             if (wasTablet != isTablet)
             {
                 Logger.WriteLine($"Tablet mode transition: {isTablet}");
+                Program.RunOnUI(() => Program.settingsForm?.UpdateKeyboardLabel());
                 TouchscreenHelper.SetTouchKeyboardAutoInvoke(isTablet || tentMode);
                 if (AppConfig.Get("auto_tablet_rotation", 1) == 1)
                 {
@@ -1207,6 +1225,27 @@ namespace GHelper.Input
             }
         }
 
+        private static long _lastZ13SideButtonTick = 0;
+
+        static void HandleZ13SideButton()
+        {
+            long now = Environment.TickCount64;
+            if (now - _lastZ13SideButtonTick <= 400)
+            {
+                _lastZ13SideButtonTick = 0;
+                Program.settingsForm?.BeginInvoke(() => PostureOsdForm.TogglePostureBar("Quick Controls"));
+                return;
+            }
+            _lastZ13SideButtonTick = now;
+            string ccAction = AppConfig.GetString("cc");
+            if (!string.IsNullOrEmpty(ccAction))
+                KeyProcess("cc");
+            else if (tabletMode || tentMode)
+                Program.settingsForm?.BeginInvoke(() => PostureOsdForm.TogglePostureBar());
+            else
+                KeyProcess("m4");
+        }
+
         static void HandleEvent(int EventID)
         {
             string carrier = MKeyControl.CarrierSlot(EventID);
@@ -1256,8 +1295,8 @@ namespace GHelper.Input
             {
                 switch (EventID)
                 {
-                    case 95:     // Z13 Side button
-                        KeyProcess("m4");
+                    case 95:     // Z13 Side Command Center button (Single-press = CC/M4 action, Double-press = Touch Posture Bar)
+                        HandleZ13SideButton();
                         return;
                     case 134:     // FN + F12 ON OLD DEVICES
                     case 139:     // ProArt F12
@@ -1442,7 +1481,13 @@ namespace GHelper.Input
 
             if (tabletMode)
             {
-                Logger.WriteLine("Skipping Backlight Init: Tablet Mode");
+                if (AppConfig.HasRearLight() && !AppConfig.Is("skip_aura"))
+                {
+                    AsusHid.AuraProbe(false);
+                    Aura.ApplyPower();
+                    Aura.ApplyRearLight();
+                }
+                Logger.WriteLine("Skipping Keyboard Backlight Init: Tablet Mode");
                 return;
             }
 

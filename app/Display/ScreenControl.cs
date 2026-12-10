@@ -140,9 +140,15 @@ namespace GHelper.Display
             InitScreen();
         }
 
+        public static bool IsMiniledSupported()
+        {
+            if (Program.acpi is null) return false;
+            return Program.acpi.IsSupported(AsusACPI.ScreenMiniled1) || Program.acpi.IsSupported(AsusACPI.ScreenMiniled2);
+        }
+
         public static void SetMiniled(int miniled = -1)
         {
-            if (miniled >= 0)
+            if (miniled >= 0 && IsMiniledSupported())
             {
                 bool isMiniled1 = Program.acpi.IsSupported(AsusACPI.ScreenMiniled1);
                 bool isSingleZone = isMiniled1 ? (miniled == 0) : (miniled == 2);
@@ -187,25 +193,29 @@ namespace GHelper.Display
             try
             {
                 string baseKey = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
-                using var classKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(baseKey, true);
+                using var classKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(baseKey, false);
                 if (classKey != null)
                 {
                     foreach (var subKeyName in classKey.GetSubKeyNames())
                     {
                         if (!subKeyName.StartsWith("000")) continue;
-                        using var driverKey = classKey.OpenSubKey(subKeyName, true);
+                        using var driverKey = classKey.OpenSubKey(subKeyName, false);
                         if (driverKey != null)
                         {
                             var desc = driverKey.GetValue("DriverDesc")?.ToString();
                             if (desc != null && desc.Contains("AMD", StringComparison.OrdinalIgnoreCase))
                             {
                                 int currentVal = (int)(driverKey.GetValue("PP_UserVariBrightLevel") ?? -1);
-                                if (currentVal != 0)
+                                if (currentVal != 0 && ProcessHelper.IsUserAdministrator())
                                 {
-                                    driverKey.SetValue("PP_UserVariBrightLevel", 0, Microsoft.Win32.RegistryValueKind.DWord);
-                                    driverKey.SetValue("Dal_UserVariBrightLevel", 0, Microsoft.Win32.RegistryValueKind.DWord);
-                                    driverKey.SetValue("KMD_EnableVariBright", 0, Microsoft.Win32.RegistryValueKind.DWord);
-                                    Logger.WriteLine($"Disabled AMD Vari-Bright on {subKeyName}: {desc}");
+                                    using var writableDriverKey = classKey.OpenSubKey(subKeyName, true);
+                                    if (writableDriverKey != null)
+                                    {
+                                        writableDriverKey.SetValue("PP_UserVariBrightLevel", 0, Microsoft.Win32.RegistryValueKind.DWord);
+                                        writableDriverKey.SetValue("Dal_UserVariBrightLevel", 0, Microsoft.Win32.RegistryValueKind.DWord);
+                                        writableDriverKey.SetValue("KMD_EnableVariBright", 0, Microsoft.Win32.RegistryValueKind.DWord);
+                                        Logger.WriteLine($"Disabled AMD Vari-Bright on {subKeyName}: {desc}");
+                                    }
                                 }
                             }
                         }
@@ -277,6 +287,8 @@ namespace GHelper.Display
 
         public static string ToogleMiniled()
         {
+            if (!IsMiniledSupported()) return "";
+
             int miniled1 = Program.acpi.DeviceGet(AsusACPI.ScreenMiniled1);
             int miniled2 = Program.acpi.DeviceGet(AsusACPI.ScreenMiniled2);
 

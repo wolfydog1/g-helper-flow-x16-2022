@@ -181,8 +181,19 @@ namespace GHelper.UI
                 _barPos.X, _barPos.Y, _barSize.Width, _barSize.Height);
             e.Graphics.FillCircle(brushEmpty, _barPos.X + _barSize.Width, _barPos.Y + barRadius, barRadius);
 
-            e.Graphics.FillRectangle(brushAccent,
-                _barPos.X, _barPos.Y, thumbX - _barPos.X, _barSize.Height);
+            float fillWidth = Math.Max(0f, thumbX - _barPos.X);
+            if (fillWidth > 1f)
+            {
+                Color accentBright = Color.FromArgb(accentColor.A,
+                    Math.Min(255, accentColor.R + (255 - accentColor.R) / 5),
+                    Math.Min(255, accentColor.G + (255 - accentColor.G) / 5),
+                    Math.Min(255, accentColor.B + (255 - accentColor.B) / 5));
+                using var gradFill = new LinearGradientBrush(
+                    new PointF(_barPos.X, _barPos.Y),
+                    new PointF(_barPos.X + fillWidth + 1f, _barPos.Y),
+                    accentColor, accentBright);
+                e.Graphics.FillRectangle(gradFill, _barPos.X, _barPos.Y, fillWidth, _barSize.Height);
+            }
             e.Graphics.FillCircle(brushAccent, _barPos.X, _barPos.Y + barRadius, barRadius);
 
             if (_tickAlpha >= 1 && supportedValues.Count > 0)
@@ -199,6 +210,18 @@ namespace GHelper.UI
                 }
             }
 
+            // Subtle outer glow for thumb
+            if (_tickAlpha >= 4f)
+            {
+                int haloAlpha = Math.Clamp((int)(_tickAlpha * 0.35f), 0, 55);
+                using Brush haloBrush = new SolidBrush(Color.FromArgb(haloAlpha, accentColor));
+                e.Graphics.FillCircle(haloBrush, thumbX, _thumbPos.Y, _radius * 1.32f);
+            }
+            
+            // Soft shadow beneath thumb
+            using Brush shadowBrush = new SolidBrush(Color.FromArgb(40, 0, 0, 0));
+            e.Graphics.FillCircle(shadowBrush, thumbX + 1f, _thumbPos.Y + 1.5f, _radius);
+            
             e.Graphics.FillCircle(brushBorder, thumbX, _thumbPos.Y, _radius);
             e.Graphics.FillCircle(brushAccent, thumbX, _thumbPos.Y, _innerScale * _radius);
         }

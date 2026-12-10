@@ -15,7 +15,9 @@ public class AmdGpuControl : IGpuControl
 
     public bool IsNvidia => false;
 
-    public string FullName => _internalDiscreteAdapter!.AdapterName;
+    public string FullName => _isReady && !string.IsNullOrEmpty(_internalDiscreteAdapter.AdapterName)
+        ? _internalDiscreteAdapter.AdapterName
+        : (_iGPU?.AdapterName ?? "");
 
     private ADLAdapterInfo? FindByType(ADLAsicFamilyType type = ADLAsicFamilyType.Discrete)
     {
@@ -142,17 +144,38 @@ public class AmdGpuControl : IGpuControl
 
     private long _totalVramMB; // total VRAM is static — cached on first successful query (0 = not yet)
 
+    public void ResetVramCache()
+    {
+        _totalVramMB = 0;
+    }
+
     public (long usedMb, long totalMb)? GetVramInfo()
     {
         ADLAdapterInfo? adapter = IsValid ? _internalDiscreteAdapter : _iGPU;
         if (adapter is null) return null;
         int index = adapter.Value.AdapterIndex;
 
-        if (_totalVramMB <= 0)
+        int liveTargetGb = AppConfig.Get("vram_target_gb", -1);
+        if (liveTargetGb > 0)
         {
-            if (ADL2_Adapter_MemoryInfo2_Get(_adlContextHandle, index, out ADLMemoryInfo2 mem) != Adl2.ADL_SUCCESS)
-                return null;
-            _totalVramMB = mem.iMemorySize / (1024 * 1024);
+            _totalVramMB = liveTargetGb * 1024L;
+        }
+        else if (_totalVramMB <= 0)
+        {
+            if (ADL2_Adapter_MemoryInfo2_Get(_adlContextHandle, index, out ADLMemoryInfo2 mem) == Adl2.ADL_SUCCESS && mem.iMemorySize > 0)
+            {
+                _totalVramMB = mem.iMemorySize / (1024 * 1024);
+            }
+            if (_totalVramMB <= 0)
+            {
+                try
+                {
+                    using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000", false);
+                    if (key?.GetValue("HardwareInformation.qwMemorySize") is long qw && qw > 0)
+                        _totalVramMB = qw / (1024 * 1024);
+                }
+                catch { }
+            }
             if (_totalVramMB <= 0) return null;
         }
 
@@ -160,6 +183,24 @@ public class AmdGpuControl : IGpuControl
             return null;
 
         return (usedMB, _totalVramMB);
+    }
+
+    public (int? coreMhz, int? memMhz) GetLiveClocks()
+    {
+        if (IsValid && GetPMLog(out ADLPMLogDataOutput dLog))
+            return (Sensor(dLog, ADLSensorType.PMLOG_CLK_GFXCLK), Sensor(dLog, ADLSensorType.PMLOG_CLK_MEMCLK));
+        if (GetPMLogiGpu(out ADLPMLogDataOutput iLog))
+            return (Sensor(iLog, ADLSensorType.PMLOG_CLK_GFXCLK), Sensor(iLog, ADLSensorType.PMLOG_CLK_MEMCLK) ?? Sensor(iLog, ADLSensorType.PMLOG_CLK_SOCCLK));
+        return (null, null);
+    }
+
+    public int? GetHotspotTemp()
+    {
+        if (IsValid && GetPMLog(out ADLPMLogDataOutput dLog))
+            return Sensor(dLog, ADLSensorType.PMLOG_TEMPERATURE_HOTSPOT);
+        if (GetPMLogiGpu(out ADLPMLogDataOutput iLog))
+            return Sensor(iLog, ADLSensorType.PMLOG_TEMPERATURE_HOTSPOT);
+        return null;
     }
 
     public int? GetiGpuUse()

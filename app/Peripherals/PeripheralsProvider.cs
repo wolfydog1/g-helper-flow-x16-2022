@@ -703,7 +703,13 @@ namespace GHelper.Peripherals
             Logger.WriteLine("HID Device Event: Checking for ASUS peripherals");
             DetectAllAsusMice();
             DetectAllAsusKeyboards();
-            if (AppConfig.IsDetachableKeyboard()) Program.inputDispatcher.Init();
+            if (AppConfig.IsDetachableKeyboard())
+            {
+                AsusHid.DisposeAuraStream();
+                Program.inputDispatcher.Init();
+                GHelper.Input.InputDispatcher.AutoKeyboard();
+                Program.RunOnUI(() => Program.settingsForm?.UpdateKeyboardLabel());
+            }
             XGM.Init();
         }
     }

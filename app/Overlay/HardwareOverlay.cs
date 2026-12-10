@@ -394,10 +394,13 @@ namespace GHelper.Overlay
         private static string FmtPow(double p) =>
         p > 0 ? Math.Round(p, 1).ToString("F1") + "W" : "";
 
-        // "NVIDIA GeForce RTX 4070 Laptop GPU" -> "RTX 4070", "AMD Radeon RX 6850M XT" -> "RX 6850M"
+        // "NVIDIA GeForce RTX 4070 Laptop GPU" -> "RTX 4070", "AMD Radeon RX 6850M XT" -> "RX 6850M", "AMD Radeon(TM) 8060S Graphics" -> "Radeon 8060S"
         private static string ShortGpuName(string? full)
         {
             if (string.IsNullOrEmpty(full)) return "";
+            var radeonIgpus = Regex.Match(full, @"Radeon(?:\(TM\))?\s+(\d{3,4}[A-Z]*)", RegexOptions.IgnoreCase);
+            if (radeonIgpus.Success) return "Radeon " + radeonIgpus.Groups[1].Value;
+
             foreach (string tag in new[] { "RTX", "GTX", "RX", "Arc" })
             {
                 int i = full.IndexOf(tag, StringComparison.OrdinalIgnoreCase);
@@ -410,10 +413,13 @@ namespace GHelper.Overlay
             return full;
         }
 
-        // "...Core(TM) i9-13980HX" -> "i9-13980HX", "AMD Ryzen 9 7945HX..." -> "Ryzen 7945HX", "...Core(TM) Ultra 9 185H" -> "Ultra 185H"
+        // "...Core(TM) i9-13980HX" -> "i9-13980HX", "AMD Ryzen 9 7945HX..." -> "Ryzen 7945HX", "AMD RYZEN AI MAX+ 395..." -> "AI Max+ 395"
         private static string ShortCpuName(string name)
         {
             if (string.IsNullOrEmpty(name)) return "";
+
+            var aiMax = Regex.Match(name, @"RYZEN\s+AI\s+MAX(\+?)\s+(\d{3}\w*)", RegexOptions.IgnoreCase);
+            if (aiMax.Success) return $"AI Max{aiMax.Groups[1].Value} {aiMax.Groups[2].Value}";
 
             var m = Regex.Match(name, @"i[3579]-\w+");
             if (m.Success) return m.Value;
@@ -626,7 +632,12 @@ namespace GHelper.Overlay
                 if (_cpuShortName.Length == 0)
                     _cpuShortName = ShortCpuName(PawnIO.CpuInfo.Name);
                 if (_gpuShortName.Length == 0)
-                    _gpuShortName = ShortGpuName(HardwareControl.GpuControl?.FullName);
+                {
+                    string? rawGpuName = HardwareControl.GpuControl?.FullName;
+                    if (string.IsNullOrEmpty(rawGpuName) && HardwareControl.isAMDiGPU)
+                        try { rawGpuName = HardwareControl.AmdApu().FullName; } catch { }
+                    _gpuShortName = ShortGpuName(rawGpuName);
+                }
             }
 
             Invalidate();
@@ -884,7 +895,7 @@ namespace GHelper.Overlay
                 if (_showHdrBadge)
                 {
                     bool isHdr = ScreenCCD.IsHDR();
-                    string badge = isHdr ? "HDR" : (AppConfig.Get("miniled", 1) == 1 ? "512Z" : "1Z");
+                    string badge = isHdr ? "HDR" : (GHelper.Display.ScreenControl.IsMiniledSupported() ? (AppConfig.Get("miniled", 1) == 1 ? "512Z" : "1Z") : "SDR");
                     DrawStringWithShadow(g, badge, rpmFont, _badgeBrush, new PointF(barCursor, textY + 2f * sc));
                     barCursor += (int)g.MeasureString(badge, rpmFont).Width + colGap;
                 }
@@ -972,7 +983,7 @@ namespace GHelper.Overlay
                 if (_showHdrBadge)
                 {
                     bool isHdr = ScreenCCD.IsHDR();
-                    string badge = isHdr ? "HDR" : (AppConfig.Get("miniled", 1) == 1 ? "512Z" : "1Z");
+                    string badge = isHdr ? "HDR" : (GHelper.Display.ScreenControl.IsMiniledSupported() ? (AppConfig.Get("miniled", 1) == 1 ? "512Z" : "1Z") : "SDR");
                     float bW = g.MeasureString(badge, rpmFont).Width;
                     float bX = padX + (fpsColW - bW) / 2f;
                     float bY = topY - 1f * sc;

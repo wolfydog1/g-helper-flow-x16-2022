@@ -442,8 +442,8 @@ namespace GHelper
             panelBindings.Dock = DockStyle.Top;
             panelBindings.Location = new Point(15, 66);
             panelBindings.Name = "panelBindings";
-            panelBindings.Padding = new Padding(0, 0, 11, 5);
-            panelBindings.Size = new Size(949, 395);
+            panelBindings.Padding = new Padding(0, 0, 11, 10);
+            panelBindings.Size = new Size(949, 410);
             panelBindings.TabIndex = 1;
             panelBindings.TabStop = true;
             // 
@@ -453,9 +453,9 @@ namespace GHelper
             tableBindings.AutoSize = true;
             tableBindings.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             tableBindings.ColumnCount = 3;
-            tableBindings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20F));
-            tableBindings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40F));
-            tableBindings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 40F));
+            tableBindings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 26F));
+            tableBindings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 74F));
+            tableBindings.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 0F));
             tableBindings.Controls.Add(labelFNE, 0, 8);
             tableBindings.Controls.Add(comboFNE, 1, 8);
             tableBindings.Controls.Add(textFNE, 2, 8);
@@ -485,9 +485,9 @@ namespace GHelper
             tableBindings.Controls.Add(labelM1, 0, 0);
             tableBindings.Dock = DockStyle.Top;
             tableBindings.Location = new Point(0, 0);
-            tableBindings.Margin = new Padding(0, 3, 5, 3);
+            tableBindings.Margin = new Padding(0, 3, 5, 6);
             tableBindings.Name = "tableBindings";
-            tableBindings.Padding = new Padding(16, 11, 0, 11);
+            tableBindings.Padding = new Padding(14, 10, 10, 14);
             tableBindings.RowCount = 9;
             tableBindings.RowStyles.Add(new RowStyle());
             tableBindings.RowStyles.Add(new RowStyle());
@@ -498,7 +498,7 @@ namespace GHelper
             tableBindings.RowStyles.Add(new RowStyle());
             tableBindings.RowStyles.Add(new RowStyle());
             tableBindings.RowStyles.Add(new RowStyle());
-            tableBindings.Size = new Size(938, 390);
+            tableBindings.Size = new Size(938, 400);
             tableBindings.TabIndex = 12;
             // 
             // labelFNE

@@ -1,5 +1,7 @@
 using GHelper.Display;
+using GHelper.Input;
 using GHelper.Mode;
+using GHelper.USB;
 
 namespace GHelper.Helpers
 {
@@ -40,8 +42,11 @@ namespace GHelper.Helpers
             // 1. Silent performance mode
             Program.modeControl?.SetPerformanceMode(AsusACPI.PerformanceSilent);
 
-            // 2. Eco GPU mode (dGPU completely powered down)
-            Program.gpuControl?.SetGPUMode(AsusACPI.GPUModeEco);
+            // 2. Eco GPU mode (dGPU completely powered down on hybrid GPU laptops)
+            if (!AppConfig.NoGpu())
+            {
+                Program.gpuControl?.SetGPUMode(AsusACPI.GPUModeEco);
+            }
 
             // 3. Screen 60Hz
             var laptopScreen = ScreenNative.FindLaptopScreen(true);
@@ -50,9 +55,11 @@ namespace GHelper.Helpers
                 ScreenNative.SetRefreshRate(laptopScreen, 60);
             }
 
-            // 4. Mini-LED Single-Zone (saving significant backlight wattage)
+            // 4. Mini-LED Single-Zone (if supported) & turn off Keyboard/Rear RGB lighting
             ScreenControl.SetMiniled(0);
             ScreenControl.InitScreen();
+            Aura.ApplyBrightness(0, "Travel");
+            Aura.ApplyRearBrightness(0, "Travel");
 
             // 5. Disable CPU Boost & enable Windows Power Saver for cool/quiet efficiency
             AppConfig.Set("limit_cpu_boost_battery", 1);
@@ -76,13 +83,15 @@ namespace GHelper.Helpers
             AppConfig.Set("limit_cpu_boost_battery", _prevLimitBoost);
             Program.modeControl?.SetPerformanceMode(_prevPerfMode);
 
-            if (_prevGpuMode != AppConfig.Get("gpu_mode"))
+            if (!AppConfig.NoGpu() && _prevGpuMode != AppConfig.Get("gpu_mode"))
             {
                 Program.gpuControl?.SetGPUMode(_prevGpuMode);
             }
 
             ScreenControl.SetMiniled(_prevMiniled);
             ScreenControl.AutoScreen(true);
+            Aura.ApplyBrightness(InputDispatcher.GetBacklight(), "TravelRestore");
+            Aura.ApplyRearBrightness();
 
             if (PowerNative.IsPowerSaverActive() != _prevPowerSaver)
             {

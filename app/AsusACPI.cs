@@ -868,14 +868,242 @@ public class AsusACPI
         return options;
     }
 
+    private int _sessionVramMem = -1;
+
+    public int GetBootVramMem()
+    {
+        byte[] buf = DeviceGetLarge(VRAM_MEM);
+        return buf.Length >= 6 ? BitConverter.ToUInt16(buf, 4) : 0;
+    }
+
     public int GetVramMem()
     {
-        return (int)BitConverter.ToUInt32(DeviceGetLarge(VRAM_MEM), 4);
+        if (_sessionVramMem >= 0)
+            return _sessionVramMem;
+
+        int raw = GetBootVramMem();
+        int saved = AppConfig.Get("vram_mem", -1);
+        int savedBootRaw = AppConfig.Get("vram_boot_raw", -1);
+
+        // On Flow Z13 (GZ302EA), DSTS(0x000600C1) buf[4..5] reports the boot-time BIOS carve-out
+        // and does not update in-place when DEVS(0x000600C1) is called during a live session.
+        if (saved >= 0 && (raw == savedBootRaw || (saved == 224 && (raw == 192 || raw == 224))))
+            return saved;
+
+        return raw;
     }
 
     public void SetVramMem(int value)
     {
-        DeviceSet(VRAM_MEM, value, "VRAM Mem");
+        SetFlowZ13VramMem(value);
+    }
+
+    private static int _cachedPhysicalRamGb = 0;
+
+    public int DetectFlowZ13TotalRamGb()
+    {
+        int overrideTier = AppConfig.Get("z13_ram_tier", 0);
+        if (overrideTier is 16 or 32 or 64 or 128) return overrideTier;
+        if (_cachedPhysicalRamGb > 0) return _cachedPhysicalRamGb;
+
+        try
+        {
+            double osRamGb = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024.0 * 1024.0 * 1024.0);
+            double carvedVramGb = 0;
+
+            int bootRaw = GetBootVramMem();
+            if (bootRaw > 0)
+                carvedVramGb = bootRaw * 0.5;
+
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000", false);
+            if (key != null)
+            {
+                object? qwVal = key.GetValue("HardwareInformation.qwMemorySize");
+                if (qwVal is long qwBytes && qwBytes > 0)
+                    carvedVramGb = Math.Max(carvedVramGb, qwBytes / (1024.0 * 1024.0 * 1024.0));
+                else if (qwVal is byte[] qwBuf && qwBuf.Length >= 8)
+                    carvedVramGb = Math.Max(carvedVramGb, BitConverter.ToInt64(qwBuf, 0) / (1024.0 * 1024.0 * 1024.0));
+            }
+
+            double combinedGb = osRamGb + (carvedVramGb >= 2.0 ? carvedVramGb : 0);
+            _cachedPhysicalRamGb = combinedGb switch
+            {
+                >= 90 => 128,
+                >= 44 => 64,
+                >= 22 => 32,
+                _ => 16
+            };
+        }
+        catch
+        {
+            _cachedPhysicalRamGb = 32;
+        }
+
+        return _cachedPhysicalRamGb;
+    }
+
+    public int[] GetFlowZ13VramOptions(out int unitMb, out int totalRamGb)
+    {
+        totalRamGb = DetectFlowZ13TotalRamGb();
+        int[] biosOptions = GetVramOptions(out unitMb);
+        if (unitMb <= 0) unitMb = 512;
+
+        bool isZ13StrixHalo = AppConfig.IsZ1325() || AppConfig.ContainsModel("GZ302");
+        if (biosOptions.Length == 0 && !isZ13StrixHalo)
+            return [];
+
+        int localUnitMb = unitMb;
+        int ToUnits(double gb) => Math.Max(1, (int)Math.Round(gb * 1024.0 / localUnitMb));
+
+        var merged = new SortedSet<int>(biosOptions) { 0 };
+
+        if (isZ13StrixHalo || biosOptions.Length > 0)
+        {
+            double[] tierGb = totalRamGb switch
+            {
+                >= 128 => [0.5, 1, 2, 4, 8, 16, 24, 32, 48, 64, 96, 112],
+                >= 64  => [0.5, 1, 2, 4, 8, 16, 24, 32, 48],
+                >= 32  => [0.5, 1, 2, 4, 8, 12, 16, 24],
+                _      => [0.5, 1, 2, 4, 6, 8]
+            };
+
+            if (isZ13StrixHalo)
+            {
+                foreach (double gb in tierGb)
+                    merged.Add(ToUnits(gb));
+            }
+            else if (totalRamGb >= 128)
+            {
+                merged.Add(ToUnits(96));
+                merged.Add(ToUnits(112));
+            }
+        }
+
+        return merged.ToArray();
+    }
+
+    public static int[] GetFlowZ13QuickVramPresets(int unitMb, int totalRamGb)
+    {
+        if (unitMb <= 0) unitMb = 512;
+        int U(double gb) => Math.Max(1, (int)Math.Round(gb * 1024.0 / unitMb));
+
+        return totalRamGb switch
+        {
+            >= 128 => [0, U(16), U(64), U(112)],
+            >= 64  => [0, U(8),  U(32), U(48)],
+            >= 32  => [0, U(8),  U(16), U(24)],
+            _      => [0, U(2),  U(4),  U(8)]
+        };
+    }
+
+    public static string FormatVramOptionLabel(int option, int unitMb, int totalRamGb, bool compact = false)
+    {
+        if (option <= 0)
+            return compact ? "Auto (UMA)" : $"{GHelper.Properties.Strings.AutoMode} (Dynamic UMA)";
+
+        if (unitMb <= 0) unitMb = 512;
+        double gb = (double)option * unitMb / 1024.0;
+        string gbStr = gb.ToString("0.#");
+
+        if (compact)
+            return $"{gbStr} GB";
+
+        string tag = (gb, totalRamGb) switch
+        {
+            (>= 110, _)      => "Max 128GB Z13 AI / LLM (96G Dedicated + 16G Shared)",
+            (>= 90, _)       => "Heavy Local AI / 120B+ LLM (96G Dedicated)",
+            (>= 60, _)       => "Large Local AI / 70B LLM",
+            (>= 44, >= 128)  => "Pro Creator / Multi-Model AI",
+            (>= 44, _)       => "Max 64GB Z13 Local AI / 32B-70B LLM",
+            (>= 30, _)       => "Heavy Gaming & 3D / Creator",
+            (>= 22, >= 64)   => "AAA Gaming + Local AI",
+            (>= 22, _)       => "Max 32GB Z13 Local AI / 14B-32B LLM",
+            (>= 15, _)       => "AAA Gaming (16GB VRAM)",
+            (>= 7.5, _)      => "Standard Gaming (8GB VRAM)",
+            (>= 3.5, _)      => "Desktop / Light Gaming",
+            _                => "Max OS System RAM"
+        };
+
+        return $"{gbStr} GB — {tag}";
+    }
+
+    public void SetFlowZ13VramMem(int value, int unitMb = 512)
+    {
+        if (unitMb <= 0) unitMb = 512;
+        double gb = value > 0 ? ((double)value * unitMb / 1024.0) : 0.0;
+
+        int bootRaw = GetBootVramMem();
+        _sessionVramMem = value;
+        AppConfig.Set("vram_mem", value);
+        AppConfig.Set("vram_boot_raw", bootRaw);
+        AppConfig.Set("vram_target_gb", (int)Math.Round(gb));
+
+        int ret = DeviceSet(VRAM_MEM, value, $"VRAM Mem ({(gb > 0 ? $"{gb:0.#}GB" : "Auto UMA")})");
+
+        // If the requested step (e.g. 112GB = 224 units, or an intermediate step) is not in the firmware's discrete UMA table,
+        // stage the closest supported BIOS hardware carve-out <= value (e.g. 96GB = 192 units for 112GB) while applying the exact
+        // target in the live Windows GPU registry and WDDM shared memory pool.
+        if (ret <= 0 && value > 0)
+        {
+            int[] biosOpts = GetVramOptions(out _);
+            int fallbackVal = biosOpts.Where(o => o > 0 && o <= value).DefaultIfEmpty((int)Math.Round(96.0 * 1024.0 / unitMb)).Max();
+            double fallbackGb = fallbackVal * unitMb / 1024.0;
+            Logger.WriteLine($"BIOS discrete table returned {ret} for {gb:0.#}GB ({value}); staging {fallbackGb:0.#}GB hardware carve-out ({fallbackVal}) + WDDM shared pool = {gb:0.#}GB Total VRAM");
+            DeviceSet(VRAM_MEM, fallbackVal, $"VRAM Mem ({fallbackGb:0.#}GB Hardware + Shared = {gb:0.#}GB)");
+        }
+
+        // Apply live registry GPU memory allocation (HardwareInformation.qwMemorySize & KMD backing store)
+        // so Vulkan, ROCm, DirectML, Ollama, LM Studio, and games see the new VRAM target immediately without a reboot.
+        Task.Run(() =>
+        {
+            try
+            {
+                long targetBytes = gb > 0
+                    ? (long)Math.Round(gb * 1024.0 * 1024.0 * 1024.0)
+                    : 4L * 1024L * 1024L * 1024L;
+
+                using var classKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}", writable: false);
+                if (classKey != null)
+                {
+                    foreach (string subName in classKey.GetSubKeyNames())
+                    {
+                        if (!subName.StartsWith("000")) continue;
+                        using var subKey = classKey.OpenSubKey(subName, writable: true);
+                        if (subKey == null) continue;
+                        string desc = subKey.GetValue("DriverDesc")?.ToString() ?? "";
+                        if (!desc.Contains("AMD", StringComparison.OrdinalIgnoreCase) &&
+                            !desc.Contains("Radeon", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        subKey.SetValue("HardwareInformation.qwMemorySize", targetBytes, Microsoft.Win32.RegistryValueKind.QWord);
+                        uint capped32 = (uint)Math.Min(targetBytes, 0xFFE00000L);
+                        subKey.SetValue("HardwareInformation.MemorySize", unchecked((int)capped32), Microsoft.Win32.RegistryValueKind.DWord);
+                        subKey.SetValue("KMD_BackingStoreMgrEnabled", gb >= 16 ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                        Logger.WriteLine($"Applied live AMD GPU VRAM target in registry ({subName}): {(gb > 0 ? $"{gb:0.#} GB" : "Auto UMA")}");
+                    }
+                }
+
+                if (gb >= 32)
+                {
+                    using var gfxKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", writable: true);
+                    if (gfxKey != null)
+                    {
+                        gfxKey.SetValue("TdrDelay", 60, Microsoft.Win32.RegistryValueKind.DWord);
+                        gfxKey.SetValue("TdrDdiDelay", 60, Microsoft.Win32.RegistryValueKind.DWord);
+                    }
+                }
+
+                if (gb >= 16)
+                {
+                    long freedMb = GHelper.Helpers.MemoryCleaner.TrimWorkingSet();
+                    Logger.WriteLine($"Live VRAM resize pre-cleared {freedMb} MB Standby RAM for unified GPU pool");
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("Live VRAM registry update skipped: " + ex.Message);
+            }
+        });
     }
 
     public (int, int) GetCores(uint device = CORES_CPU)

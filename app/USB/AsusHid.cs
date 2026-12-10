@@ -40,6 +40,29 @@ public static class AsusHid
         }
     }
 
+    public static bool IsKeyboardConnected()
+    {
+        try
+        {
+            var allDevices = DeviceList.Local.GetHidDevices(ASUS_ID);
+            foreach (var device in allDevices)
+            {
+                try
+                {
+                    if (MAIN_AURA_PIDS.Contains(device.ProductID) &&
+                        device.CanOpen &&
+                        device.GetMaxFeatureReportLength() > 0)
+                    {
+                        return true;
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+        return false;
+    }
+
     public static IEnumerable<HidDevice>? FindDevices(byte reportId, int[]? pids = null)
     {
         IEnumerable<HidDevice> deviceList;
@@ -127,10 +150,13 @@ public static class AsusHid
         return null;
     }
 
-    public static void WriteInput(byte[] data, string? log = "USB")
+    public static void WriteInput(byte[] data, string? log = "USB", int[]? pids = null)
     {
+        var devices = FindDevices(INPUT_ID, pids);
+        if (devices is null) return;
+
         lock (hidLock)
-        foreach (var device in FindDevices(INPUT_ID))
+        foreach (var device in devices)
         {
             try
             {
@@ -256,7 +282,8 @@ public static class AsusHid
 
     public static byte[]? AuraProbe(bool query, string log = "Aura Probe")
     {
-        var device = FindDevices(AURA_ID)?.FirstOrDefault();
+        // Prefer probing the main keyboard Aura device (e.g. 0x1A30 on Flow Z13) over the rear window light (0x18C6)
+        var device = FindDevices(AURA_ID, MAIN_AURA_PIDS)?.FirstOrDefault() ?? FindDevices(AURA_ID)?.FirstOrDefault();
         if (device == null)
         {
             Logger.WriteLine($"{log}: no device");
@@ -273,13 +300,31 @@ public static class AsusHid
 
         try
         {
+            if (!query)
+            {
+                var allDevices = FindDevices(AURA_ID);
+                if (allDevices != null)
+                {
+                    foreach (var dev in allDevices)
+                    {
+                        try
+                        {
+                            using var devStream = dev.Open();
+                            foreach (var primer in primers)
+                                devStream.Write(primer);
+                            devStream.Write(queryBytes);
+                        }
+                        catch { }
+                    }
+                }
+                return null;
+            }
+
             using var stream = device.Open();
 
             foreach (var primer in primers)
                 stream.Write(primer);
             stream.Write(queryBytes);
-
-            if (!query) return null;
 
             var response = new byte[featLen];
             response[0] = AURA_ID;

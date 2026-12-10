@@ -70,27 +70,84 @@ namespace GHelper.Helpers
         protected static ToastIcon? toastIcon = null;
 
         protected static System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-
-        public ToastForm()
-        {
-            timer.Tick += timer_Tick;
-            timer.Enabled = false;
-            timer.Interval = 2000;
-        }
-
+        // Smooth fade animation
+        private static System.Windows.Forms.Timer? _fadeTimer;
+        private static byte _fadeAlpha = 0; // 0-255, matches OSDNativeForm's byte alpha
+        private static byte _fadeTarget = 0;
         private static readonly Font _toastFont = new Font("Segoe UI", 36f, FontStyle.Bold, GraphicsUnit.Pixel);
-        private static readonly SolidBrush _toastBrush = new SolidBrush(Color.FromArgb(150, Color.Black));
-        private static readonly SolidBrush _toastTextBrush = new SolidBrush(Color.White);
+        private static readonly SolidBrush _toastBrush = new(Color.FromArgb(150, Color.Black));
+        private static readonly SolidBrush _toastTextBrush = new(Color.White);
         private static readonly StringFormat _toastFormat = new StringFormat
         {
             LineAlignment = StringAlignment.Center,
             Alignment = StringAlignment.Center
         };
 
+        public ToastForm()
+        {
+            timer.Tick += timer_Tick;
+            timer.Enabled = false;
+            timer.Interval = 2000;
+
+            // Initialize fade timer
+            _fadeTimer = new System.Windows.Forms.Timer { Interval = 16 }; // ~60fps
+            _fadeTimer.Tick += FadeTimer_Tick;
+        }
+
+        private static void FadeTimer_Tick(object? sender, EventArgs e)
+        {
+            int diff = _fadeTarget - _fadeAlpha;
+            if (Math.Abs(diff) < 3)
+            {
+                _fadeAlpha = _fadeTarget;
+                _fadeTimer!.Stop();
+            }
+            else
+            {
+                _fadeAlpha += (byte)Math.Max(1, diff / 4); // Smooth easing
+            }
+
+            // Update the base class alpha field via reflection
+            // OSDNativeForm stores alpha in a private field '_alpha'
+            try
+            {
+                var field = typeof(OSDNativeForm).GetField("_alpha", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                if (field != null)
+                {
+                    field.SetValue(null, _fadeAlpha);
+                }
+            }
+            catch { }
+
+            // Force repaint via the instance
+            if (currentInstance != null && currentInstance.Handle != nint.Zero)
+            {
+                currentInstance.Invalidate();
+            }
+        }
+
+        private static ToastForm? currentInstance;
+
+        private static void StartFadeIn()
+        {
+            _fadeTarget = 255;
+            _fadeTimer!.Start();
+        }
+
+        private static void StartFadeOut()
+        {
+            _fadeTarget = 0;
+            _fadeTimer!.Start();
+        }
+
         protected override void PerformPaint(PaintEventArgs e)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            e.Graphics.FillRoundedRectangle(_toastBrush, Bound, 10);
+            
+            // Apply fade alpha to the background brush
+            int bgAlpha = (int)(_toastBrush.Color.A * _fadeAlpha / 255f);
+            using var fadedBrush = new SolidBrush(Color.FromArgb(bgAlpha, Color.Black));
+            e.Graphics.FillRoundedRectangle(fadedBrush, Bound, 10);
 
             using Bitmap? icon = toastIcon switch
             {
@@ -116,7 +173,10 @@ namespace GHelper.Helpers
                 shiftX = 40;
             }
 
-            e.Graphics.DrawString(toastText, _toastFont, _toastTextBrush,
+            // Apply fade alpha to text
+            int textAlpha = (int)(_toastTextBrush.Color.A * _fadeAlpha / 255f);
+            using var fadedTextBrush = new SolidBrush(Color.FromArgb(textAlpha, Color.White));
+            e.Graphics.DrawString(toastText, _toastFont, fadedTextBrush,
                 new PointF(Bound.Width / 2 + shiftX, Bound.Height / 2), _toastFormat);
         }
 
@@ -133,6 +193,7 @@ namespace GHelper.Helpers
 
         public void RunToast(string text, ToastIcon? icon = null)
         {
+            currentInstance = this;
 
             if (AppConfig.Is("disable_osd")) return;
             if (Program.settingsForm is null || Program.settingsForm.IsDisposed || !Program.settingsForm.IsHandleCreated) return;
@@ -140,7 +201,6 @@ namespace GHelper.Helpers
             // BeginInvoke (not Invoke) so background callers never block/deadlock on the UI thread
             Program.settingsForm.BeginInvoke(delegate
             {
-                //Hide();
                 timer.Stop();
 
                 toastText = text;
@@ -155,12 +215,16 @@ namespace GHelper.Helpers
                 X = (screen1.Bounds.Width - Width) / 2;
                 Y = screen1.Bounds.Height - 300 - Height;
 
+                // Ensure layered window style for alpha blending
                 Show();
                 User32.SetThreadDpiAwarenessContext(dpiContext);
 
-                timer.Start();
+                // Start fade in from 0 to full opacity
+                _fadeAlpha = 0;
+                StartFadeIn();
 
-                //if (AppConfig.Is("narrator")) ReadText(text);
+                // After fade in completes, start the dismiss timer
+                timer.Start();
 
                 Program.settingsForm.AccessibilityObject.RaiseAutomationNotification(
                     System.Windows.Forms.Automation.AutomationNotificationKind.ActionCompleted,
@@ -173,9 +237,16 @@ namespace GHelper.Helpers
 
         private void timer_Tick(object? sender, EventArgs e)
         {
-            //Debug.WriteLine("Toast end");
-            Hide();
             timer.Stop();
+            // Fade out, then hide after animation completes
+            StartFadeOut();
+            // Schedule hide after fade out duration using settingsForm's timer
+            System.Threading.Thread.Sleep(300);
+            if (Handle != nint.Zero)
+            {
+                Hide();
+            }
         }
+
     }
 }

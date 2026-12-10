@@ -73,6 +73,7 @@ namespace GHelper.Fan
             if (AppConfig.ContainsModel("G713")) return new int[3] { 56, 60, DEFAULT_FAN_MAX };
 
             if (AppConfig.ContainsModel("Z301")) return new int[3] { 72, 64, DEFAULT_FAN_MAX };
+            if (AppConfig.ContainsModel("Z302")) return new int[3] { 68, 68, DEFAULT_FAN_MAX };
 
             if (AppConfig.ContainsModel("GV601")) return new int[3] { 78, 59, 85 };
 

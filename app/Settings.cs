@@ -37,6 +37,7 @@ namespace GHelper
         public static System.Timers.Timer sensorTimer = default!;
         private static readonly bool sensorsAlways = AppConfig.Is("sensors_always");
         private readonly System.Windows.Forms.Timer batteryTimer = new() { Interval = 200 };
+        private static long _lastHiddenAt; // Track when window was last hidden for adaptive background polling
 
         public Matrix? matrixForm;
         public Slash? slashForm;
@@ -112,6 +113,7 @@ namespace GHelper
         private System.Windows.Forms.Timer? ambientLightPollTimer;
         private float _smoothedLux = -1f;
         public static float CurrentLux { get; private set; } = -1f;
+        public static bool HasHardwareLightSensor { get; private set; } = false;
         private static int[][]? _cachedScreenCurve = null;
         private static int[][]? _cachedKeyboardCurve = null;
 
@@ -121,21 +123,123 @@ namespace GHelper
             _cachedKeyboardCurve = null;
         }
 
+        public static string GetAmbientSourceShortLabel()
+        {
+            if (HasHardwareLightSensor) return "ALS";
+            int mode = AppConfig.Get("als_fallback_mode", 0);
+            return mode == 1 ? "Solar+Screen" : "Solar";
+        }
+
         private void InitAmbientLightSensor()
         {
             try
             {
                 ambientLightSensor = Windows.Devices.Sensors.LightSensor.GetDefault();
+                HasHardwareLightSensor = ambientLightSensor != null;
                 if (ambientLightSensor != null)
                 {
                     ambientLightSensor.ReportInterval = Math.Max(ambientLightSensor.MinimumReportInterval, 1000);
                     ambientLightSensor.ReadingChanged += LightSensor_ReadingChanged;
-                    ambientLightPollTimer = new System.Windows.Forms.Timer { Interval = 2000 };
-                    ambientLightPollTimer.Tick += (s, e) => PollLightSensor();
-                    ambientLightPollTimer.Start();
                 }
             }
-            catch { }
+            catch
+            {
+                ambientLightSensor = null;
+                HasHardwareLightSensor = false;
+            }
+
+            ambientLightPollTimer = new System.Windows.Forms.Timer
+            {
+                Interval = HasHardwareLightSensor ? 2000 : 4000
+            };
+            ambientLightPollTimer.Tick += (s, e) => PollLightSensor();
+            ambientLightPollTimer.Start();
+            CurrentLux = HasHardwareLightSensor ? -1f : ComputeFallbackAmbientLux();
+        }
+
+        public static float ComputeFallbackAmbientLux()
+        {
+            DateTime now = DateTime.Now;
+            double hour = now.Hour + (now.Minute / 60.0) + (now.Second / 3600.0);
+
+            // Smooth solar illuminance curve (0 - 500 Lux)
+            // Night (22:00 - 06:00): 12 Lux
+            // Dawn ramp (06:00 - 09:00): 12 -> 240 Lux
+            // Daytime (09:00 - 17:00): 240 -> 420 (at 13:00) -> 240 Lux
+            // Dusk/Evening ramp (17:00 - 22:00): 240 -> 12 Lux
+            float solarLux;
+            if (hour >= 6.0 && hour < 9.0)
+            {
+                double t = (hour - 6.0) / 3.0;
+                solarLux = (float)(12.0 + t * (240.0 - 12.0));
+            }
+            else if (hour >= 9.0 && hour < 17.0)
+            {
+                double t = (hour - 9.0) / 8.0; // 0..1, peak at 0.5 (13:00)
+                solarLux = (float)(240.0 + Math.Sin(t * Math.PI) * 180.0);
+            }
+            else if (hour >= 17.0 && hour < 22.0)
+            {
+                double t = (hour - 17.0) / 5.0;
+                solarLux = (float)(240.0 - t * (240.0 - 12.0));
+            }
+            else
+            {
+                solarLux = 12f;
+            }
+
+            // Power state awareness: slightly lower effective Lux on battery so screen dims ~10-15% and saves power
+            bool onBattery = SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Online;
+            if (onBattery)
+                solarLux *= 0.78f;
+
+            // Optional Mode 1: Blend with average desktop screen luminance (16x16 fast GDI sample)
+            if (AppConfig.Get("als_fallback_mode", 0) == 1)
+            {
+                float luma = SampleDesktopLuminance();
+                if (luma >= 0f)
+                {
+                    // Map screen content luma (0..1) into -60..+90 Lux adjustment
+                    float contentOffset = (luma - 0.35f) * 150f;
+                    solarLux = Math.Clamp(solarLux + contentOffset, 5f, 500f);
+                }
+            }
+
+            return Math.Clamp((float)Math.Round(solarLux), 0f, 500f);
+        }
+
+        private static float SampleDesktopLuminance()
+        {
+            try
+            {
+                var bounds = Screen.PrimaryScreen?.Bounds ?? new Rectangle(0, 0, 1920, 1080);
+                using var bmp = new Bitmap(16, 16);
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    // Sample 4x4 grid points from screen to 16x16 bitmap using StretchBlt via CopyFromScreen
+                    int stepX = Math.Max(1, bounds.Width / 4);
+                    int stepY = Math.Max(1, bounds.Height / 4);
+                    double sum = 0;
+                    int count = 0;
+                    for (int gx = 0; gx < 4; gx++)
+                    {
+                        for (int gy = 0; gy < 4; gy++)
+                        {
+                            int sx = bounds.X + gx * stepX + stepX / 2;
+                            int sy = bounds.Y + gy * stepY + stepY / 2;
+                            g.CopyFromScreen(sx, sy, gx * 4, gy * 4, new Size(2, 2), CopyPixelOperation.SourceCopy);
+                            Color c = bmp.GetPixel(gx * 4, gy * 4);
+                            sum += (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255.0;
+                            count++;
+                        }
+                    }
+                    return count > 0 ? (float)(sum / count) : -1f;
+                }
+            }
+            catch
+            {
+                return -1f;
+            }
         }
 
         private int InterpolateCurve(string key, float lux, int defaultMax)
@@ -190,14 +294,19 @@ namespace GHelper
 
         private void PollLightSensor(bool force = false)
         {
-            if (ambientLightSensor == null || ShouldSkipAlsPoll(force)) return;
+            if (ShouldSkipAlsPoll(force)) return;
             try
             {
-                var reading = ambientLightSensor.GetCurrentReading();
-                if (reading != null)
+                if (ambientLightSensor != null)
                 {
-                    ProcessLightReading(reading.IlluminanceInLux, force);
+                    var reading = ambientLightSensor.GetCurrentReading();
+                    if (reading != null)
+                    {
+                        ProcessLightReading(reading.IlluminanceInLux, force);
+                        return;
+                    }
                 }
+                ProcessLightReading(ComputeFallbackAmbientLux(), force);
             }
             catch { }
         }
@@ -260,6 +369,16 @@ namespace GHelper
                                     isProgrammaticBrightnessChange = false;
                                 }
                             }
+                            if (AppConfig.HasRearLight() && AppConfig.Get("auto_rear_brightness", 1) == 1)
+                            {
+                                int curRear = Aura.GetRearBrightness();
+                                if (curRear != newKbBright)
+                                {
+                                    AppConfig.Set("rear_brightness", newKbBright);
+                                    UpdateRearBrightnessButton();
+                                    Task.Run(() => Aura.ApplyRearBrightness(newKbBright));
+                                }
+                            }
                         }
                     }
                     UpdateScreenHeaderLabel();
@@ -276,9 +395,20 @@ namespace GHelper
             if (string.IsNullOrEmpty(_baseScreenTitle))
                 _baseScreenTitle = Properties.Strings.LaptopScreen;
 
-            string posture = InputDispatcher.tabletMode ? "Tablet" : (InputDispatcher.tentMode ? "Tent" : "Laptop");
-            string luxPart = CurrentLux >= 0 ? $" | {Math.Round(CurrentLux)} Lux" : "";
-            SetLabelText(labelSreen, $"{_baseScreenTitle}  •  {posture}{luxPart}");
+            string posturePart = InputDispatcher.tabletMode
+                ? "  •  Tablet"
+                : (InputDispatcher.tentMode ? "  •  Tent" : "");
+            SetLabelText(labelSreen, $"{_baseScreenTitle}{posturePart}");
+
+            if (buttonAutoScreen != null && CurrentLux >= 0)
+            {
+                string luxStr = HasHardwareLightSensor
+                    ? $"{Math.Round(CurrentLux)} Lux (ALS)"
+                    : $"~{Math.Round(CurrentLux)} Lux ({GetAmbientSourceShortLabel()})";
+                string tip = $"Ambient Light: {luxStr}\nLeft-click: Toggle Auto Screen Brightness  |  Right-click: Edit Auto Brightness Curve  |  Ctrl+Right-click: Switch Solar / Solar+Screen Mode";
+                if (toolTip.GetToolTip(buttonAutoScreen) != tip)
+                    toolTip.SetToolTip(buttonAutoScreen, tip);
+            }
         }
 
         private static void SetLabelText(Label label, string text)
@@ -377,8 +507,8 @@ namespace GHelper
 
             buttonHDR.Click += (s, e) =>
             {
-                bool nextHdr = !buttonHDR.Activated;
-                buttonHDR.Activated = nextHdr;
+                bool nextHdr = !ScreenCCD.GetHDRStatus();
+                buttonHDR.Activated = nextHdr || ScreenCCD.GetAutoHDR();
                 Program.toast.RunToast(nextHdr ? "HDR: On" : "HDR: Off", nextHdr ? ToastIcon.BrightnessUp : ToastIcon.BrightnessDown);
                 Task.Run(() =>
                 {
@@ -386,15 +516,17 @@ namespace GHelper
                     ScreenControl.InitScreen();
                 });
             };
-            toolTip.SetToolTip(buttonHDR, "Toggle Windows Display HDR");
-
-            buttonAutoHDR.Click += (s, e) =>
+            buttonHDR.MouseDown += (s, e) =>
             {
-                bool now = ScreenCCD.ToggleAutoHDR();
-                buttonAutoHDR.Activated = now;
-                Program.toast.RunToast(now ? "Auto HDR: On" : "Auto HDR: Off", now ? ToastIcon.BrightnessUp : ToastIcon.BrightnessDown);
+                if (e.Button == MouseButtons.Right)
+                {
+                    bool nowAuto = ScreenCCD.ToggleAutoHDR();
+                    VisualiseScreenSwitches(ScreenCCD.GetHDRStatus());
+                    Program.toast.RunToast(nowAuto ? "Game Auto HDR: On" : "Game Auto HDR: Off", nowAuto ? ToastIcon.BrightnessUp : ToastIcon.BrightnessDown);
+                }
             };
-            toolTip.SetToolTip(buttonAutoHDR, "Toggle Windows 11 Auto HDR for games (DirectX)");
+            toolTip.SetToolTip(buttonHDR, "Left-click: Toggle Windows Display HDR  |  Right-click: Toggle Windows 11 Auto HDR for Games");
+            buttonAutoHDR.Visible = false;
 
             toolTip.SetToolTip(buttonOverdrive, "Toggle Panel Overdrive (faster pixel response time)");
             toolTip.SetToolTip(buttonOverlay, "Left-click: Configure Overlay  |  Right-click: Toggle Overlay On/Off");
@@ -404,42 +536,31 @@ namespace GHelper
             panelScreenBrightnessContainer.AutoSize = true;
             panelScreenBrightnessContainer.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             panelScreenBrightnessContainer.Dock = DockStyle.Top;
-            panelScreenBrightnessContainer.Margin = new Padding(0);
+            panelScreenBrightnessContainer.Margin = new Padding(8, 2, 8, 2);
             panelScreenBrightnessContainer.Padding = new Padding(4, 0, 4, 0);
-            panelScreenBrightnessContainer.ColumnCount = 4;
+            panelScreenBrightnessContainer.ColumnCount = 3;
             panelScreenBrightnessContainer.RowCount = 1;
-            panelScreenBrightnessContainer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            panelScreenBrightnessContainer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            panelScreenBrightnessContainer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, minLabelWidth));
             panelScreenBrightnessContainer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             panelScreenBrightnessContainer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             panelScreenBrightnessContainer.RowStyles.Add(new RowStyle(SizeType.Absolute, sliderRowHeight));
 
-            labelScreenBrightness.AutoSize = true;
+            labelScreenBrightness.AutoSize = false;
             labelScreenBrightness.MinimumSize = new Size(minLabelWidth, smallBtnHeight);
             labelScreenBrightness.Dock = DockStyle.Fill;
-            labelScreenBrightness.Margin = new Padding(4, 0, 6, 0);
+            labelScreenBrightness.Margin = new Padding(2, 0, 4, 0);
             labelScreenBrightness.TextAlign = ContentAlignment.MiddleLeft;
             labelScreenBrightness.Text = "Brightness:";
 
             buttonAutoScreen = new GHelper.UI.RButton();
             buttonAutoScreen.Size = new Size(smallBtnWidth, smallBtnHeight);
-            buttonAutoScreen.Margin = new Padding(2, 2, 2, 2);
-            buttonAutoScreen.BorderRadius = 4;
-            buttonAutoScreen.Secondary = true;
+            buttonAutoScreen.Margin = new Padding(3, 2, 6, 2);
+            buttonAutoScreen.BorderRadius = 5;
+            buttonAutoScreen.Secondary = false;
             buttonAutoScreen.BorderColor = colorEco;
             buttonAutoScreen.Text = "Auto";
-            buttonAutoScreen.Activated = ambientLightSensor != null && AppConfig.Get("auto_screen_brightness") == 1;
-            toolTip.SetToolTip(buttonAutoScreen, "Toggle Ambient Light Sensor (ALS) automatic screen brightness (dragging slider manually overrides Auto)");
-
-            GHelper.UI.RButton buttonScreenCurve = new GHelper.UI.RButton();
-            buttonScreenCurve.Text = "Curve";
-            buttonScreenCurve.Size = new Size(smallBtnWidth, smallBtnHeight);
-            buttonScreenCurve.Margin = new Padding(2, 2, 6, 2);
-            buttonScreenCurve.BorderRadius = 4;
-            buttonScreenCurve.Secondary = true;
-            buttonScreenCurve.BorderColor = colorStandard;
-            toolTip.SetToolTip(buttonScreenCurve, "Customize Ambient Light Sensor (Lux) response curves for Screen & Keyboard");
-            buttonScreenCurve.Click += (s, e) => { new BrightnessCurve().ShowDialog(this); };
+            buttonAutoScreen.Activated = AppConfig.Get("auto_screen_brightness") == 1;
+            toolTip.SetToolTip(buttonAutoScreen, "Left-click: Toggle Auto Screen Brightness  |  Right-click: Edit Auto Brightness Curve  |  Ctrl+Right-click: Switch Solar / Solar+Screen Mode");
 
             trackScreenBrightness.Dock = DockStyle.Fill;
             trackScreenBrightness.Margin = new Padding(0, 1, 0, 1);
@@ -448,10 +569,6 @@ namespace GHelper
             trackScreenBrightness.accentColor = buttonAutoScreen.Activated ? colorEco : colorStandard;
 
             buttonAutoScreen.Click += (s, e) => {
-                if (ambientLightSensor == null) {
-                    MessageBox.Show("No Ambient Light Sensor detected by Windows on this device.", "Sensor Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
                 int next = AppConfig.Get("auto_screen_brightness") == 1 ? 0 : 1;
                 AppConfig.Set("auto_screen_brightness", next);
                 buttonAutoScreen.Activated = next == 1;
@@ -460,16 +577,25 @@ namespace GHelper
                 trackScreenBrightness.Invalidate();
                 if (buttonAutoScreen.Activated) Task.Run(() => PollLightSensor(force: true));
             };
-
-            if (ambientLightSensor == null) {
-                buttonAutoScreen.Visible = false;
-                buttonScreenCurve.Visible = false;
-                trackScreenBrightness.Enabled = true;
-            }
+            buttonAutoScreen.MouseDown += (s, e) => {
+                if (e.Button == MouseButtons.Right)
+                {
+                    if (Control.ModifierKeys == Keys.Control && !HasHardwareLightSensor)
+                    {
+                        int nextMode = AppConfig.Get("als_fallback_mode", 0) == 0 ? 1 : 0;
+                        AppConfig.Set("als_fallback_mode", nextMode);
+                        Task.Run(() => PollLightSensor(force: true));
+                        Program.toast?.RunToast(nextMode == 1 ? "Auto Brightness Source: Solar + Screen Luminance" : "Auto Brightness Source: Smart Solar Schedule", ToastIcon.BrightnessUp);
+                    }
+                    else
+                    {
+                        new BrightnessCurve().ShowDialog(this);
+                    }
+                }
+            };
             panelScreenBrightnessContainer.Controls.Add(labelScreenBrightness, 0, 0);
             panelScreenBrightnessContainer.Controls.Add(buttonAutoScreen, 1, 0);
-            panelScreenBrightnessContainer.Controls.Add(buttonScreenCurve, 2, 0);
-            panelScreenBrightnessContainer.Controls.Add(trackScreenBrightness, 3, 0);
+            panelScreenBrightnessContainer.Controls.Add(trackScreenBrightness, 2, 0);
 
             this.panelScreen.Controls.Add(panelScreenBrightnessContainer);
             this.panelScreen.Controls.SetChildIndex(panelScreenBrightnessContainer, 1);
@@ -566,20 +692,19 @@ namespace GHelper
             panelKeyboardBrightnessContainer.AutoSize = true;
             panelKeyboardBrightnessContainer.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             panelKeyboardBrightnessContainer.Dock = DockStyle.Top;
-            panelKeyboardBrightnessContainer.Margin = new Padding(0);
+            panelKeyboardBrightnessContainer.Margin = new Padding(8, 2, 8, 2);
             panelKeyboardBrightnessContainer.Padding = new Padding(4, 0, 4, 0);
-            panelKeyboardBrightnessContainer.ColumnCount = 4;
+            panelKeyboardBrightnessContainer.ColumnCount = 3;
             panelKeyboardBrightnessContainer.RowCount = 1;
-            panelKeyboardBrightnessContainer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            panelKeyboardBrightnessContainer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            panelKeyboardBrightnessContainer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, minLabelWidth));
             panelKeyboardBrightnessContainer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             panelKeyboardBrightnessContainer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             panelKeyboardBrightnessContainer.RowStyles.Add(new RowStyle(SizeType.Absolute, sliderRowHeight));
 
-            labelKeyboardBrightness.AutoSize = true;
+            labelKeyboardBrightness.AutoSize = false;
             labelKeyboardBrightness.MinimumSize = new Size(minLabelWidth, smallBtnHeight);
             labelKeyboardBrightness.Dock = DockStyle.Fill;
-            labelKeyboardBrightness.Margin = new Padding(4, 0, 6, 0);
+            labelKeyboardBrightness.Margin = new Padding(2, 0, 4, 0);
             labelKeyboardBrightness.TextAlign = ContentAlignment.MiddleLeft;
             labelKeyboardBrightness.Text = "Backlight:";
             labelKeyboardBrightness.Cursor = Cursors.Hand;
@@ -609,22 +734,14 @@ namespace GHelper
             buttonAutoKeyboard = new GHelper.UI.RButton();
             buttonAutoKeyboard.Text = "Auto";
             buttonAutoKeyboard.Size = new Size(smallBtnWidth, smallBtnHeight);
-            buttonAutoKeyboard.Margin = new Padding(2, 2, 2, 2);
-            buttonAutoKeyboard.BorderRadius = 4;
-            buttonAutoKeyboard.Secondary = true;
+            buttonAutoKeyboard.Margin = new Padding(3, 2, 6, 2);
+            buttonAutoKeyboard.BorderRadius = 5;
+            buttonAutoKeyboard.Secondary = false;
             buttonAutoKeyboard.BorderColor = colorEco;
-            buttonAutoKeyboard.Activated = ambientLightSensor != null && AppConfig.Get("auto_keyboard_brightness") == 1;
-            toolTip.SetToolTip(buttonAutoKeyboard, "Toggle Ambient Light Sensor (ALS) automatic keyboard backlight (dragging slider manually overrides Auto)");
-
-            GHelper.UI.RButton buttonKeyboardCurve = new GHelper.UI.RButton();
-            buttonKeyboardCurve.Text = "Curve";
-            buttonKeyboardCurve.Size = new Size(smallBtnWidth, smallBtnHeight);
-            buttonKeyboardCurve.Margin = new Padding(2, 2, 6, 2);
-            buttonKeyboardCurve.BorderRadius = 4;
-            buttonKeyboardCurve.Secondary = true;
-            buttonKeyboardCurve.BorderColor = colorStandard;
-            toolTip.SetToolTip(buttonKeyboardCurve, "Customize Ambient Light Sensor (Lux) response curves for Screen & Keyboard");
-            buttonKeyboardCurve.Click += (s, e) => { new BrightnessCurve().ShowDialog(this); };
+            buttonAutoKeyboard.Activated = AppConfig.Get("auto_keyboard_brightness") == 1;
+            toolTip.SetToolTip(buttonAutoKeyboard, AppConfig.HasRearLight()
+                ? "Left-click: Toggle Auto Keyboard & Rear Window Brightness  |  Right-click: Edit Auto Brightness Curve  |  Ctrl+Right-click: Toggle Rear Window Auto-Sync"
+                : "Left-click: Toggle Auto Keyboard Backlight  |  Right-click: Edit Auto Brightness Curve");
 
             trackKeyboardBrightness.Dock = DockStyle.Fill;
             trackKeyboardBrightness.Margin = new Padding(0, 1, 0, 1);
@@ -633,10 +750,6 @@ namespace GHelper
             trackKeyboardBrightness.accentColor = buttonAutoKeyboard.Activated ? colorEco : colorStandard;
 
             buttonAutoKeyboard.Click += (s, e) => {
-                if (ambientLightSensor == null) {
-                    MessageBox.Show("No Ambient Light Sensor detected by Windows on this device.", "Sensor Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
                 int next = AppConfig.Get("auto_keyboard_brightness") == 1 ? 0 : 1;
                 AppConfig.Set("auto_keyboard_brightness", next);
                 buttonAutoKeyboard.Activated = next == 1;
@@ -645,16 +758,26 @@ namespace GHelper
                 trackKeyboardBrightness.Invalidate();
                 if (buttonAutoKeyboard.Activated) Task.Run(() => PollLightSensor(force: true));
             };
-
-            if (ambientLightSensor == null) {
-                buttonAutoKeyboard.Visible = false;
-                buttonKeyboardCurve.Visible = false;
-                trackKeyboardBrightness.Enabled = true;
-            }
+            buttonAutoKeyboard.MouseDown += (s, e) => {
+                if (e.Button == MouseButtons.Right)
+                {
+                    if (Control.ModifierKeys == Keys.Control && AppConfig.HasRearLight())
+                    {
+                        int nextSync = AppConfig.Get("auto_rear_brightness", 1) == 1 ? 0 : 1;
+                        AppConfig.Set("auto_rear_brightness", nextSync);
+                        if (nextSync == 1 && AppConfig.Get("auto_keyboard_brightness") == 1)
+                            Task.Run(() => PollLightSensor(force: true));
+                        Program.toast?.RunToast(nextSync == 1 ? "Sync Rear Window RGB with Auto Backlight: On" : "Sync Rear Window RGB with Auto Backlight: Off", ToastIcon.BacklightUp);
+                    }
+                    else
+                    {
+                        new BrightnessCurve().ShowDialog(this);
+                    }
+                }
+            };
             panelKeyboardBrightnessContainer.Controls.Add(labelKeyboardBrightness, 0, 0);
             panelKeyboardBrightnessContainer.Controls.Add(buttonAutoKeyboard, 1, 0);
-            panelKeyboardBrightnessContainer.Controls.Add(buttonKeyboardCurve, 2, 0);
-            panelKeyboardBrightnessContainer.Controls.Add(trackKeyboardBrightness, 3, 0);
+            panelKeyboardBrightnessContainer.Controls.Add(trackKeyboardBrightness, 2, 0);
 
             this.panelKeyboard.Controls.Add(panelKeyboardBrightnessContainer);
             this.panelKeyboard.Controls.SetChildIndex(panelKeyboardBrightnessContainer, 1);
@@ -701,23 +824,8 @@ namespace GHelper
                 }
             };
 
-            toolTip.SetToolTip(buttonBatteryMiniled, "Automatically switch Mini-LED to Single-Zone on battery (saves 4–6W) and Multi-Zone on AC");
-            buttonBatteryMiniled.Click += (s, e) =>
-            {
-                int next = AppConfig.Is("auto_miniled") ? 0 : 1;
-                AppConfig.Set("auto_miniled", next);
-                VisualiseBatteryOptions();
-                Task.Run(() => ScreenControl.AutoScreen());
-            };
-
-            toolTip.SetToolTip(buttonBatteryHDR, "Automatically disable Windows HDR on battery (saves 5–8W) and restore HDR on AC");
-            buttonBatteryHDR.Click += (s, e) =>
-            {
-                int next = AppConfig.Is("hdr_battery_off") ? 0 : 1;
-                AppConfig.Set("hdr_battery_off", next);
-                VisualiseBatteryOptions();
-                Task.Run(() => ScreenControl.AutoScreen());
-            };
+            buttonBatteryMiniled.Visible = false;
+            buttonBatteryHDR.Visible = false;
 
             InitTheme(true);
             checkStartup.BackColor = RForm.formBack;
@@ -1125,7 +1233,12 @@ namespace GHelper
 
         private void LabelBacklight_Click(object? sender, EventArgs e)
         {
-            if (AppConfig.IsDynamicLighting() && DynamicLightingHelper.IsEnabled()) DynamicLightingHelper.OpenSettings();
+            if (AppConfig.IsDynamicLighting() && DynamicLightingHelper.IsEnabled())
+            {
+                DynamicLightingHelper.SetRegStatus(0);
+                SetAura();
+                Program.toast?.RunToast("Windows Dynamic Lighting Disabled", ToastIcon.BacklightUp);
+            }
         }
 
         private void ButtonFHD_Click(object? sender, EventArgs e)
@@ -1632,8 +1745,21 @@ namespace GHelper
 
         private void SettingsForm_VisibleChanged(object? sender, EventArgs e)
         {
-            sensorTimer.Interval = this.Visible ? AppConfig.Get("sensor_timer_active", 500) : AppConfig.Get("sensor_timer", 2000);
-            sensorTimer.Enabled = this.Visible || sensorsAlways || FlowFeaturesHelper.NeedsBackgroundSensorPolling();
+            if (this.Visible)
+            {
+                sensorTimer.Interval = AppConfig.Get("sensor_timer_active", 500);
+                sensorTimer.Enabled = true;
+            }
+            else
+            {
+                _lastHiddenAt = DateTimeOffset.Now.ToUnixTimeMilliseconds();
+                // When hidden, use longer interval to reduce CPU usage
+                // Start at 2s, gradually increase up to 8s the longer the window stays hidden
+                int backgroundInterval = AppConfig.Get("sensor_timer", 2000);
+                sensorTimer.Interval = backgroundInterval;
+                sensorTimer.Enabled = sensorsAlways || FlowFeaturesHelper.NeedsBackgroundSensorPolling();
+            }
+
             if (this.Visible)
             {
                 Task.Run(() =>
@@ -1722,6 +1848,8 @@ namespace GHelper
                             InputDispatcher.InitFNLock();
                             InputDispatcher.lidClose = AniMatrixControl.lidClose = false;
                             Aura.ApplyBrightness(InputDispatcher.GetBacklight(), "Lid");
+                            Aura.ApplyRearBrightness();
+                            Task.Run(InputDispatcher.AutoKeyboard);
                             matrixControl.SetLidMode();
                             Task.Run(() => PollLightSensor(force: true));
                             break;
@@ -1920,7 +2048,12 @@ namespace GHelper
             menuScenarios.DropDown.BackColor = this.BackColor;
             menuScenarios.DropDown.ForeColor = this.ForeColor;
 
-            var scGaming = new ToolStripMenuItem("Gaming Unleashed (Turbo • 165Hz+OD • 512Z Mini-LED)")
+            bool hasMiniled = ScreenControl.IsMiniledSupported();
+            int maxHz = AppConfig.Get("max_frequency", 165);
+
+            var scGaming = new ToolStripMenuItem(hasMiniled
+                ? $"Gaming Unleashed (Turbo • {maxHz}Hz+OD • 512Z Mini-LED)"
+                : $"Gaming Unleashed (Turbo • {maxHz}Hz+OD)")
             {
                 Margin = padding,
                 Checked = FlowFeaturesHelper.ActiveScenarioName == "Gaming Unleashed"
@@ -1928,7 +2061,9 @@ namespace GHelper
             scGaming.Click += (s, e) => FlowFeaturesHelper.ApplyScenario(ScenarioPreset.Gaming);
             menuScenarios.DropDownItems.Add(scGaming);
 
-            var scCreator = new ToolStripMenuItem("HDR Creator Studio (Balanced • HDR • 512Z • DCI-P3)")
+            var scCreator = new ToolStripMenuItem(hasMiniled
+                ? "HDR Creator Studio (Balanced • HDR • 512Z • DCI-P3)"
+                : $"HDR Creator Studio (Balanced • HDR • {maxHz}Hz • DCI-P3)")
             {
                 Margin = padding,
                 Checked = FlowFeaturesHelper.ActiveScenarioName == "HDR Creator Studio"
@@ -1936,7 +2071,9 @@ namespace GHelper
             scCreator.Click += (s, e) => FlowFeaturesHelper.ApplyScenario(ScenarioPreset.CreatorHDR);
             menuScenarios.DropDownItems.Add(scCreator);
 
-            var scStudy = new ToolStripMenuItem("Silent Study / Eco (Silent • 60Hz • 1Z Clarity)")
+            var scStudy = new ToolStripMenuItem(hasMiniled
+                ? "Silent Study / Eco (Silent • 60Hz • 1Z Clarity)"
+                : "Silent Study / Eco (Silent • 60Hz • Eco)")
             {
                 Margin = padding,
                 Checked = FlowFeaturesHelper.ActiveScenarioName == "Silent Study / Eco"
@@ -1944,7 +2081,9 @@ namespace GHelper
             scStudy.Click += (s, e) => FlowFeaturesHelper.ApplyScenario(ScenarioPreset.SilentStudy);
             menuScenarios.DropDownItems.Add(scStudy);
 
-            var scTablet = new ToolStripMenuItem("Tablet / Stylus Note (Silent • Pen-Only • 1Z • Auto-Rotate)")
+            var scTablet = new ToolStripMenuItem(hasMiniled
+                ? "Tablet / Stylus Note (Silent • Pen-Only • 1Z • Auto-Rotate)"
+                : "Tablet / Stylus Note (Silent • Pen-Only • Auto-Rotate)")
             {
                 Margin = padding,
                 Checked = FlowFeaturesHelper.ActiveScenarioName == "Tablet / Stylus Note"
@@ -2578,20 +2717,44 @@ namespace GHelper
             };
             menuBatteryLimit.DropDownItems.Add(itemBatNoBoost);
 
-            var itemBatMiniled = new ToolStripMenuItem("Auto Single-Zone Mini-LED on Battery")
+            if (hasMiniled)
             {
-                Checked = AppConfig.Is("auto_miniled"),
-                Margin = padding
-            };
-            itemBatMiniled.Click += (s, e) =>
+                var itemBatMiniled = new ToolStripMenuItem("Auto Single-Zone Mini-LED on Battery")
+                {
+                    Checked = AppConfig.Is("auto_miniled"),
+                    Margin = padding
+                };
+                itemBatMiniled.Click += (s, e) =>
+                {
+                    int next = AppConfig.Is("auto_miniled") ? 0 : 1;
+                    AppConfig.Set("auto_miniled", next);
+                    VisualiseBatteryOptions();
+                    SetContextMenu();
+                    Task.Run(() => ScreenControl.AutoScreen());
+                };
+                menuBatteryLimit.DropDownItems.Add(itemBatMiniled);
+            }
+            else
             {
-                int next = AppConfig.Is("auto_miniled") ? 0 : 1;
-                AppConfig.Set("auto_miniled", next);
-                VisualiseBatteryOptions();
-                SetContextMenu();
-                Task.Run(() => ScreenControl.AutoScreen());
-            };
-            menuBatteryLimit.DropDownItems.Add(itemBatMiniled);
+                var itemBatNoRgb = new ToolStripMenuItem("Auto Disable Keyboard & Rear RGB on Battery")
+                {
+                    Checked = AppConfig.Is("rgb_battery_off"),
+                    Margin = padding
+                };
+                itemBatNoRgb.Click += (s, e) =>
+                {
+                    int next = AppConfig.Is("rgb_battery_off") ? 0 : 1;
+                    AppConfig.Set("rgb_battery_off", next);
+                    VisualiseBatteryOptions();
+                    SetContextMenu();
+                    Task.Run(() =>
+                    {
+                        Aura.ApplyBrightness(InputDispatcher.GetBacklight(), "BatRGB");
+                        Aura.ApplyRearBrightness();
+                    });
+                };
+                menuBatteryLimit.DropDownItems.Add(itemBatNoRgb);
+            }
 
             var itemBatNoHdr = new ToolStripMenuItem("Auto Disable HDR on Battery")
             {
@@ -2755,6 +2918,65 @@ namespace GHelper
                         menuGamut.DropDownItems.Add(itemG);
                     }
                     contextMenuStrip.Items.Add(menuGamut);
+                }
+            }
+
+            if (PawnIO.CpuInfo.IsAMD)
+            {
+                int vramUnitMb = 0;
+                int[] vramOpts = Program.acpi.GetFlowZ13VramOptions(out vramUnitMb, out int totalRamGb);
+                if (vramOpts.Length > 0)
+                {
+                    int curVram = Program.acpi.GetVramMem();
+                    if (curVram == 0) curVram = AppConfig.Get("vram_mem", 0);
+                    string curVramStr = AsusACPI.FormatVramOptionLabel(curVram, vramUnitMb, totalRamGb, compact: true);
+                    string z13TierStr = AppConfig.IsZ13() ? $" • {totalRamGb}GB Z13" : "";
+                    var menuVram = new ToolStripMenuItem($"UMA / GPU Memory Allocation ({curVramStr}{z13TierStr})") { Margin = padding };
+                    menuVram.DropDown.BackColor = this.BackColor;
+                    menuVram.DropDown.ForeColor = this.ForeColor;
+
+                    foreach (int opt in vramOpts)
+                    {
+                        int vOpt = opt;
+                        string vLabel = AsusACPI.FormatVramOptionLabel(vOpt, vramUnitMb, totalRamGb);
+                        var itemVram = new ToolStripMenuItem(vLabel) { Checked = (curVram == vOpt), Margin = padding };
+                        itemVram.Click += (s, e) =>
+                        {
+                            ApplyVramOptionWithPrompt(vOpt, vramUnitMb);
+                        };
+                        menuVram.DropDownItems.Add(itemVram);
+                    }
+
+                    menuVram.DropDownItems.Add("-");
+                    var menuZ13Tier = new ToolStripMenuItem($"Flow Z13 RAM Profile ({totalRamGb}GB Active)") { Margin = padding };
+                    menuZ13Tier.DropDown.BackColor = this.BackColor;
+                    menuZ13Tier.DropDown.ForeColor = this.ForeColor;
+
+                    int curTierOverride = AppConfig.Get("z13_ram_tier", 0);
+                    var tierProfiles = new (int tier, string label)[]
+                    {
+                        (0,   "Auto-Detect Physical RAM"),
+                        (32,  "Flow Z13 32GB (Presets up to 24GB VRAM)"),
+                        (64,  "Flow Z13 64GB (Presets up to 48GB VRAM)"),
+                        (128, "Flow Z13 128GB (Presets up to 112GB VRAM)")
+                    };
+                    foreach (var tp in tierProfiles)
+                    {
+                        int tVal = tp.tier;
+                        string tLbl = tp.label;
+                        var itemTier = new ToolStripMenuItem(tLbl) { Checked = (curTierOverride == tVal), Margin = padding };
+                        itemTier.Click += (s, e) =>
+                        {
+                            AppConfig.Set("z13_ram_tier", tVal);
+                            RefreshVramUI();
+                            if (extraForm != null && !extraForm.IsDisposed) extraForm.InitVramMem();
+                            Program.toast?.RunToast(tVal == 0 ? $"Flow Z13 RAM Tier: Auto ({Program.acpi.DetectFlowZ13TotalRamGb()}GB)" : $"Flow Z13 RAM Tier: {tVal}GB Profile");
+                        };
+                        menuZ13Tier.DropDownItems.Add(itemTier);
+                    }
+                    menuVram.DropDownItems.Add(menuZ13Tier);
+
+                    contextMenuStrip.Items.Add(menuVram);
                 }
             }
 
@@ -3011,7 +3233,9 @@ namespace GHelper
             menuAppRules.Click += (s, e) => AppProfileRulesForm.ShowManager(this);
             contextMenuStrip.Items.Add(menuAppRules);
 
-            var menuCreatorAuto = new ToolStripMenuItem("Auto Creator Profile (512Z Mini-LED in Creative Apps)")
+            var menuCreatorAuto = new ToolStripMenuItem(hasMiniled
+                ? "Auto Creator Profile (512Z Mini-LED in Creative Apps)"
+                : $"Auto Creator Profile ({maxHz}Hz + Overdrive in Creative Apps)")
             {
                 Margin = padding,
                 Checked = GameWatcher.IsCreatorAppsEnabled()
@@ -3760,6 +3984,18 @@ namespace GHelper
             SetAura();
         }
 
+        private RButton? buttonRearBrightness;
+
+        private void UpdateRearBrightnessButton()
+        {
+            if (buttonRearBrightness == null) return;
+            int b = Aura.GetRearBrightness();
+            string[] names = ["Window: Off", "Window: Low", "Window: Mid", "Window: Max"];
+            buttonRearBrightness.Text = names[Math.Clamp(b, 0, 3)];
+            buttonRearBrightness.Activated = b > 0;
+            buttonRearBrightness.BorderColor = b > 0 ? colorTurbo : colorGray;
+        }
+
         public void InitRearLight()
         {
             if (!AppConfig.HasRearLight())
@@ -3773,9 +4009,52 @@ namespace GHelper
             comboRearLight.DisplayMember = "Value";
             comboRearLight.ValueMember = "Key";
             comboRearLight.SelectedValue = Aura.RearMode;
+            comboRearLight.SelectedValueChanged -= ComboRearLight_SelectedValueChanged;
             comboRearLight.SelectedValueChanged += ComboRearLight_SelectedValueChanged;
 
+            buttonRearColor.Click -= ButtonRearColor_Click;
             buttonRearColor.Click += ButtonRearColor_Click;
+
+            if (buttonRearBrightness == null)
+            {
+                buttonRearBrightness = new RButton
+                {
+                    Secondary = false,
+                    Dock = DockStyle.Top,
+                    FlatStyle = FlatStyle.Flat,
+                    BorderRadius = 5,
+                    Margin = buttonRearColor.Margin,
+                    Padding = buttonRearColor.Padding,
+                    Size = buttonRearColor.Size,
+                    MinimumSize = buttonRearColor.MinimumSize,
+                    MaximumSize = buttonRearColor.MaximumSize,
+                    UseVisualStyleBackColor = false
+                };
+                buttonRearBrightness.FlatAppearance.BorderSize = 0;
+                toolTip.SetToolTip(buttonRearBrightness, "Left-click: Cycle Rear Window RGB brightness (Max / Mid / Low / Off)  |  Right-click: Toggle Rear Window RGB On/Off");
+                buttonRearBrightness.Click += (s, e) =>
+                {
+                    int cur = Aura.GetRearBrightness();
+                    int next = cur <= 0 ? 3 : cur - 1;
+                    AppConfig.Set("rear_brightness", next);
+                    UpdateRearBrightnessButton();
+                    Task.Run(() => Aura.ApplyRearBrightness(next));
+                };
+                buttonRearBrightness.MouseDown += (s, e) =>
+                {
+                    if (e.Button == MouseButtons.Right)
+                    {
+                        int cur = Aura.GetRearBrightness();
+                        int next = cur > 0 ? 0 : 3;
+                        AppConfig.Set("rear_brightness", next);
+                        UpdateRearBrightnessButton();
+                        Task.Run(() => Aura.ApplyRearBrightness(next));
+                    }
+                };
+                tableLayoutRearLight.Controls.Add(buttonRearBrightness, 2, 0);
+                InitTheme(setDPI: false, forceAdjust: true);
+            }
+            UpdateRearBrightnessButton();
 
             buttonRearColor.SwatchColor = Aura.RearColor;
             panelRearLight.Visible = true;
@@ -3830,7 +4109,7 @@ namespace GHelper
 
             if (panelRearLight.Visible) buttonRearColor.SwatchColor = Aura.RearColor;
 
-            bool dynamic = AppConfig.IsDynamicLighting() && DynamicLightingHelper.IsEnabled() && !AppConfig.IsDynamicLightingOnly();
+            bool dynamic = !AppConfig.IsZ13() && AppConfig.IsDynamicLighting() && DynamicLightingHelper.IsEnabled() && !AppConfig.IsDynamicLightingOnly();
 
             if (dynamic)
             {
@@ -4127,13 +4406,15 @@ namespace GHelper
             if ((!screenEnabled || advancedColor) && !VisualControl.forceVisual)
             {
                 tableVisual.Visible = false;
-                labelVisual.Visible = true;
+                labelVisual.Visible = hdr;
+                panelGamma.Visible = hdr;
             }
             else
             {
                 labelVisual.Visible = false;
                 if (comboVisual.Items.Count > 0 || buttonInstallColor.Visible)
                 {
+                    panelGamma.Visible = true;
                     tableVisual.Visible = true;
                     if (comboVisual.Items.Count > 0)
                         comboVisual.SelectedValue = (SplendidCommand)AppConfig.Get("visual", (int)VisualControl.GetDefaultVisualMode());
@@ -4254,9 +4535,16 @@ namespace GHelper
         public async void RefreshSensors(bool force = false)
         {
             bool isIdleOrDisplayOff = _displayOff || (!Visible && NativeMethods.GetIdleTime().TotalMinutes >= 5.0);
+            
+            // Adaptive throttling: increase interval the longer the UI stays hidden
+            long hiddenMs = !Visible ? DateTimeOffset.Now.ToUnixTimeMilliseconds() - _lastHiddenAt : 0;
+            bool longHidden = hiddenMs > 60_000; // hidden for >1 minute
+            
             int throttle = isIdleOrDisplayOff
-                ? 5000
-                : ((!Visible && (sensorsAlways || FlowFeaturesHelper.NeedsBackgroundSensorPolling())) ? 3000 : (Visible ? 400 : 2000));
+                ? 8000
+                : longHidden
+                    ? 6000
+                    : ((!Visible && (sensorsAlways || FlowFeaturesHelper.NeedsBackgroundSensorPolling())) ? 4000 : (Visible ? 400 : 2000));
             if (!force && Math.Abs(DateTimeOffset.Now.ToUnixTimeMilliseconds() - lastRefresh) < throttle) return;
 
             // Prevent overlapping sensor reads from concurrent timer ticks / forced refreshes
@@ -4290,7 +4578,16 @@ namespace GHelper
 
             if (HardwareControl.batteryCapacity > 0)
             {
-                charge = Properties.Strings.BatteryCharge + ": " + HardwareControl.batteryCharge;
+                if (HardwareControl.batteryHealth > 0 && HardwareControl.fullCapacity > 0)
+                {
+                    decimal healthPct = Math.Min(100m, Math.Round(HardwareControl.batteryHealth, 1));
+                    decimal fullWh = Math.Round((decimal)HardwareControl.fullCapacity / 1000m, 1);
+                    charge = $"Health: {healthPct}% ({fullWh} Wh)";
+                }
+                else
+                {
+                    charge = Properties.Strings.BatteryCharge + ": " + HardwareControl.batteryCharge;
+                }
             }
 
             string trayBattery = "";
@@ -4350,6 +4647,14 @@ namespace GHelper
                 Program.settingsForm.BeginInvoke(delegate
                 {
                     FlowFeaturesHelper.RecordSensorSampleAndUpdate();
+                    if (Program.trayIcon is not null && Program.trayIcon.Text != trayTip)
+                        Program.trayIcon.Text = trayTip;
+
+                    // Zero background UI overhead when main window and Fans & Power window are hidden
+                    bool fansVisible = fansForm != null && !fansForm.IsDisposed && fansForm.Visible;
+                    if (!Visible && !fansVisible)
+                        return;
+
                     if (Visible)
                     {
                         if (DateTimeOffset.Now.ToUnixTimeMilliseconds() - lastPeripheralCheck > 30000)
@@ -4362,8 +4667,6 @@ namespace GHelper
                             VisualizeXGM();
                         }
                     }
-                    if (Program.trayIcon is not null && Program.trayIcon.Text != trayTip)
-                        Program.trayIcon.Text = trayTip;
 
                     string cpuHeader = "CPU: " + (cpuTempStr.Length > 0 ? cpuTempStr : "--") + (cpuFanStr.Length > 0 ? " " + cpuFanStr : "");
                     SetLabelText(labelCPUFan, cpuHeader);
@@ -4646,6 +4949,206 @@ namespace GHelper
             }
         }
 
+        private TableLayoutPanel? _tableVramMain;
+        private GHelper.UI.RButton[]? _vramPresetButtons;
+        private GHelper.UI.RComboBox? _comboVramMain;
+        private int[] _vramMainOptions = [];
+        private int _vramMainUnitMb = 512;
+        private bool _suppressVramMainCombo = false;
+
+        public void ApplyVramOptionWithPrompt(int vOpt, int unitMb)
+        {
+            Program.acpi.SetFlowZ13VramMem(vOpt, unitMb);
+            RefreshVramUI();
+            if (extraForm != null && !extraForm.IsDisposed) extraForm.InitVramMem();
+
+            int totalRamGb = Program.acpi.DetectFlowZ13TotalRamGb();
+            string vramLabel = AsusACPI.FormatVramOptionLabel(vOpt, unitMb, totalRamGb, compact: true);
+            Program.toast?.RunToast($"VRAM Allocation: {vramLabel} (Applied Live)");
+
+            Task.Run(() =>
+            {
+                try { HardwareControl.RecreateGpuControl(); } catch { }
+            });
+
+            if (Control.ModifierKeys == Keys.Control)
+            {
+                DialogResult dialogResult = MessageBox.Show(Properties.Strings.AlertAPUMemoryRestart, Properties.Strings.AlertAPUMemoryRestartTitle, MessageBoxButtons.YesNo);
+                if (dialogResult == DialogResult.Yes)
+                {
+                    Process.Start(new ProcessStartInfo("shutdown", "/r /t 1") { CreateNoWindow = true, UseShellExecute = false });
+                }
+            }
+        }
+
+        private void CycleZ13RamTierProfile()
+        {
+            int cur = AppConfig.Get("z13_ram_tier", 0);
+            int next = cur switch
+            {
+                0 => 32,
+                32 => 64,
+                64 => 128,
+                _ => 0
+            };
+            AppConfig.Set("z13_ram_tier", next);
+            RefreshVramUI();
+            if (extraForm != null && !extraForm.IsDisposed) extraForm.InitVramMem();
+            string tierMsg = next == 0
+                ? $"Flow Z13 RAM Profile: Auto-Detect ({Program.acpi.DetectFlowZ13TotalRamGb()}GB)"
+                : $"Flow Z13 RAM Profile: {next}GB Presets";
+            Program.toast?.RunToast(tierMsg);
+        }
+
+        public void RefreshVramUI()
+        {
+            if (InvokeRequired) { BeginInvoke(RefreshVramUI); return; }
+            if (!PawnIO.CpuInfo.IsAMD) return;
+
+            _vramMainOptions = Program.acpi.GetFlowZ13VramOptions(out _vramMainUnitMb, out int totalRamGb);
+            if (_vramMainOptions.Length == 0) return;
+
+            if (_tableVramMain == null)
+            {
+                int rowHeight = Math.Max(34, tableScreen.Height);
+                _tableVramMain = new TableLayoutPanel
+                {
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    Dock = DockStyle.Top,
+                    ColumnCount = 4,
+                    RowCount = 1,
+                    Margin = tableScreen.Margin,
+                    Padding = tableScreen.Padding,
+                    Name = "tableVramMain"
+                };
+                _tableVramMain.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+                _tableVramMain.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+                _tableVramMain.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+                _tableVramMain.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
+                _tableVramMain.RowStyles.Add(new RowStyle(SizeType.Absolute, rowHeight));
+
+                _vramPresetButtons = new GHelper.UI.RButton[3];
+                for (int i = 0; i < 3; i++)
+                {
+                    var btn = new GHelper.UI.RButton
+                    {
+                        Dock = DockStyle.Fill,
+                        Margin = buttonScreenAuto.Margin,
+                        BorderRadius = 5,
+                        Secondary = false,
+                        FlatStyle = FlatStyle.Flat,
+                        UseVisualStyleBackColor = false,
+                        Text = "VRAM"
+                    };
+                    btn.FlatAppearance.BorderSize = 0;
+                    btn.Click += (s, e) =>
+                    {
+                        if (btn.Tag is int targetOpt)
+                            ApplyVramOptionWithPrompt(targetOpt, _vramMainUnitMb);
+                    };
+                    btn.MouseDown += (s, e) =>
+                    {
+                        if (e.Button == MouseButtons.Right)
+                            CycleZ13RamTierProfile();
+                    };
+                    _vramPresetButtons[i] = btn;
+                    _tableVramMain.Controls.Add(btn, i, 0);
+                }
+
+                _comboVramMain = new GHelper.UI.RComboBox
+                {
+                    Dock = DockStyle.Top,
+                    Margin = new Padding(4, 6, 4, 4),
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    FlatStyle = FlatStyle.Flat,
+                    Font = comboKeyboard.Font
+                };
+                _comboVramMain.SelectionChangeCommitted += (s, e) =>
+                {
+                    if (_suppressVramMainCombo) return;
+                    int idx = _comboVramMain.SelectedIndex;
+                    if (idx >= 0 && idx < _vramMainOptions.Length)
+                        ApplyVramOptionWithPrompt(_vramMainOptions[idx], _vramMainUnitMb);
+                };
+                _tableVramMain.Controls.Add(_comboVramMain, 3, 0);
+
+                panelGPU.Controls.Add(_tableVramMain);
+                panelGPU.Controls.SetChildIndex(_tableVramMain, 0);
+                labelGPU.Click += (s, e) =>
+                {
+                    int cur = Program.acpi.GetVramMem();
+                    int boot = Program.acpi.GetBootVramMem();
+                    if (cur != boot && !(cur == 224 && boot == 192))
+                    {
+                        DialogResult dialogResult = MessageBox.Show(
+                            Properties.Strings.AlertAPUMemoryRestart,
+                            Properties.Strings.AlertAPUMemoryRestartTitle,
+                            MessageBoxButtons.YesNo);
+                        if (dialogResult == DialogResult.Yes)
+                        {
+                            Process.Start(new ProcessStartInfo("shutdown", "/r /t 1") { CreateNoWindow = true, UseShellExecute = false });
+                        }
+                    }
+                };
+                InitTheme(setDPI: false, forceAdjust: true);
+            }
+
+            int curVram = Program.acpi.GetVramMem();
+            int bootVram = Program.acpi.GetBootVramMem();
+
+            int[] quickPresets = AsusACPI.GetFlowZ13QuickVramPresets(_vramMainUnitMb, totalRamGb);
+            if (_vramPresetButtons != null)
+            {
+                for (int i = 0; i < _vramPresetButtons.Length && i < quickPresets.Length; i++)
+                {
+                    int optVal = quickPresets[i];
+                    var btn = _vramPresetButtons[i];
+                    btn.Tag = optVal;
+                    btn.Text = AsusACPI.FormatVramOptionLabel(optVal, _vramMainUnitMb, totalRamGb, compact: true);
+                    btn.Activated = (curVram == optVal);
+                    btn.BorderColor = i == 0 ? colorEco : colorStandard;
+                    string fullDesc = AsusACPI.FormatVramOptionLabel(optVal, _vramMainUnitMb, totalRamGb, compact: false);
+                    toolTip.SetToolTip(btn, $"Left-click: Apply {fullDesc} (Live Registry & WDDM Pool — No Reboot Required)\nCtrl+Click: Apply & Reboot Now (updates BIOS physical Task Manager carve-out)\nRight-click: Cycle Flow Z13 RAM Profile (Auto / 32GB / 64GB / 128GB)");
+                    btn.Invalidate();
+                }
+            }
+
+            if (_comboVramMain != null)
+            {
+                _suppressVramMainCombo = true;
+                _comboVramMain.Items.Clear();
+                foreach (int opt in _vramMainOptions)
+                    _comboVramMain.Items.Add(AsusACPI.FormatVramOptionLabel(opt, _vramMainUnitMb, totalRamGb, compact: true));
+                int selIdx = Array.IndexOf(_vramMainOptions, curVram);
+                _comboVramMain.SelectedIndex = selIdx >= 0 ? selIdx : 0;
+                toolTip.SetToolTip(_comboVramMain, $"Select any VRAM allocation for {totalRamGb}GB Flow Z13 (Applied Live — up to {(totalRamGb >= 128 ? "112 GB" : totalRamGb >= 64 ? "48 GB" : "24 GB")})");
+                _suppressVramMainCombo = false;
+            }
+
+            if (!isGpuSection)
+            {
+                string activeVramText = AsusACPI.FormatVramOptionLabel(curVram, _vramMainUnitMb, totalRamGb, compact: true);
+                bool pendingBootSync = curVram != bootVram && !(curVram == 224 && bootVram == 192);
+                if (pendingBootSync)
+                {
+                    string bootVramText = AsusACPI.FormatVramOptionLabel(bootVram, _vramMainUnitMb, totalRamGb, compact: true);
+                    labelGPU.Text = $"VRAM Allocation: {activeVramText} (Live • {bootVramText} Boot UMA)";
+                    labelGPU.Cursor = Cursors.Hand;
+                    toolTip.SetToolTip(labelGPU, $"Live GPU registry & WDDM memory pool updated to {activeVramText}. Physical BIOS/Task Manager UMA carve-out (currently {bootVramText}) updates on next restart. Click here to restart now.");
+                }
+                else
+                {
+                    string tierOverride = AppConfig.Get("z13_ram_tier", 0) > 0 ? $"{totalRamGb}GB Profile" : $"{totalRamGb}GB RAM";
+                    labelGPU.Text = $"VRAM Allocation: {activeVramText} ({tierOverride})";
+                    labelGPU.Cursor = Cursors.Default;
+                    toolTip.SetToolTip(labelGPU, $"Active VRAM Allocation: {activeVramText} ({tierOverride})");
+                }
+            }
+
+            SetContextMenu();
+        }
+
         public void HideGPUModes(bool gpuExists)
         {
             isGpuSection = false;
@@ -4654,13 +5157,25 @@ namespace GHelper
             buttonStandard.Visible = false;
             buttonUltimate.Visible = false;
             buttonOptimized.Visible = false;
-            buttonStopGPU.Visible = true;
+            buttonStopGPU.Visible = gpuExists;
 
             tableGPU.ColumnCount = 0;
+            tableGPU.Visible = gpuExists;
+
+            bool hasVramPanel = false;
+            if (PawnIO.CpuInfo.IsAMD)
+            {
+                int[] vramOpts = Program.acpi.GetFlowZ13VramOptions(out _, out _);
+                if (vramOpts.Length > 0)
+                {
+                    hasVramPanel = true;
+                    RefreshVramUI();
+                }
+            }
 
             SetContextMenu();
 
-            panelGPU.Visible = gpuExists;
+            panelGPU.Visible = gpuExists || hasVramPanel;
 
         }
 
@@ -4717,6 +5232,13 @@ namespace GHelper
             buttonStandard.Activated = false;
             buttonUltimate.Activated = false;
             buttonOptimized.Activated = false;
+
+            if (!isGpuSection && _vramMainOptions.Length > 0)
+            {
+                VisualiseIcon();
+                VisualizeXGM(GPUMode);
+                return;
+            }
 
             switch (GPUMode)
             {
@@ -4879,8 +5401,18 @@ namespace GHelper
                 buttonBatteryBoost.BorderColor = colorEco;
                 buttonBatteryBoost.Text = "No Boost";
             }
-            buttonBatteryMiniled.Text = "1-Zone Bat";
-            buttonBatteryMiniled.Activated = AppConfig.Is("auto_miniled");
+            if (ScreenControl.IsMiniledSupported())
+            {
+                buttonBatteryMiniled.Text = "1-Zone Bat";
+                buttonBatteryMiniled.Activated = AppConfig.Is("auto_miniled");
+                toolTip.SetToolTip(buttonBatteryMiniled, "Automatically switch Mini-LED to Single-Zone on battery (saves 4–6W) and Multi-Zone on AC");
+            }
+            else
+            {
+                buttonBatteryMiniled.Text = "No RGB Bat";
+                buttonBatteryMiniled.Activated = AppConfig.Is("rgb_battery_off");
+                toolTip.SetToolTip(buttonBatteryMiniled, "Automatically disable Keyboard & Rear Window RGB lighting on battery to save power, and restore on AC");
+            }
             buttonBatteryHDR.Text = "No HDR Bat";
             buttonBatteryHDR.Activated = AppConfig.Is("hdr_battery_off");
             VisualiseBatteryTitle(sliderBattery.Value);
@@ -4959,12 +5491,13 @@ namespace GHelper
             if (InvokeRequired) { Invoke(() => VisualiseScreenSwitches(hdr)); return; }
             if (buttonHDR == null) return;
 
-            buttonHDR.Text = "HDR";
-            buttonHDR.Activated = hdr;
-
             bool autoHdr = ScreenCCD.GetAutoHDR();
-            buttonAutoHDR.Text = "Auto HDR";
-            buttonAutoHDR.Activated = autoHdr;
+            buttonHDR.Text = (hdr && autoHdr) ? "HDR + Auto"
+                           : hdr ? "HDR: On"
+                           : autoHdr ? "Auto HDR"
+                           : "HDR";
+            buttonHDR.Activated = hdr || autoHdr;
+            buttonHDR.BorderColor = hdr ? colorTurbo : colorStandard;
 
             VisualiseRotation();
 
@@ -5011,7 +5544,11 @@ namespace GHelper
 
         public void UpdateKeyboardLabel()
         {
-            labelKeyboard.Text = Properties.Strings.LaptopKeyboard + (PeripheralsProvider.IsAuraSync ? " +" : "");
+            string suffix = PeripheralsProvider.IsAuraSync ? " +" : "";
+            if (AppConfig.IsZ13() && !AsusHid.IsKeyboardConnected())
+                suffix += " (Detached)";
+            labelKeyboard.Text = Properties.Strings.LaptopKeyboard + suffix;
+            UpdateRearBrightnessButton();
         }
 
         public void VisualizePeripherals()

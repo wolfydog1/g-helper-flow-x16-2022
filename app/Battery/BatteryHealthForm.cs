@@ -82,7 +82,7 @@ namespace GHelper.Battery
 
             Label subTitleLabel = new Label
             {
-                Text = "ROG Flow X16 (GV601)",
+                Text = AppConfig.GetModel(),
                 Font = new Font("Segoe UI", 9F, FontStyle.Regular),
                 Dock = DockStyle.Right,
                 AutoSize = true,

@@ -1,3 +1,4 @@
+using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
 namespace GHelper.UI
@@ -63,22 +64,31 @@ namespace GHelper.UI
             SendMessage(Handle, TBM_GETTHUMBRECT, 0, ref thumbRect);
 
             using var g = Graphics.FromHwnd(Handle);
-            using var brush = new SolidBrush(RForm.chartGrid);
-
+            
             int channelHeight = channelRect.Bottom - channelRect.Top;
-
-            // Left part of channel (before thumb)
+            int channelCenter = channelRect.Top + channelHeight / 2;
+            
+            // Draw unfilled track (dim)
+            using var emptyBrush = new SolidBrush(RForm.chartGrid);
+            int channelWidth = channelRect.Right - channelRect.Left;
+            g.FillRectangle(emptyBrush, channelRect.Left, channelRect.Top, channelWidth, channelHeight);
+            
+            // Draw filled track with gradient (from left to thumb)
             if (thumbRect.Left > channelRect.Left)
             {
-                g.FillRectangle(brush,
-                    channelRect.Left, channelRect.Top,
+                using var gradBrush = new LinearGradientBrush(
+                    new Point(channelRect.Left, channelCenter - channelHeight / 2),
+                    new Point(thumbRect.Left, channelCenter + channelHeight / 2),
+                    RForm.borderMain,
+                    Color.FromArgb(180, RForm.borderMain.R, RForm.borderMain.G, RForm.borderMain.B));
+                g.FillRectangle(gradBrush, channelRect.Left, channelRect.Top,
                     thumbRect.Left - channelRect.Left, channelHeight);
             }
 
-            // Right part of channel (after thumb)
+            // Draw unfilled track (right side, after thumb)
             if (thumbRect.Right < channelRect.Right)
             {
-                g.FillRectangle(brush,
+                g.FillRectangle(emptyBrush,
                     thumbRect.Right, channelRect.Top,
                     channelRect.Right - thumbRect.Right, channelHeight);
             }

@@ -445,10 +445,12 @@ namespace GHelper.Mode
             int limit_fast = AppConfig.GetMode("limit_fast");
 
             if (limit_slow < 0 || allAMD) limit_slow = limit_total;
+            if (limit_fast < 0) limit_fast = limit_slow;
 
             if (Program.currentSource == Program.PowerSource.USBC && AppConfig.Get("limit_power_usbc", 1) == 1)
             {
-                int maxUsbcCpu = AppConfig.Get("max_usbc_cpu", 35);
+                int defaultPdCap = AppConfig.NoGpu() ? 65 : 35;
+                int maxUsbcCpu = AppConfig.Get("max_usbc_cpu", defaultPdCap);
                 if (limit_total < AsusACPI.MinTotal || limit_total > maxUsbcCpu) limit_total = maxUsbcCpu;
                 if (limit_slow < AsusACPI.MinTotal || limit_slow > maxUsbcCpu) limit_slow = maxUsbcCpu;
                 if (limit_fast < AsusACPI.MinTotal || limit_fast > maxUsbcCpu + 10) limit_fast = maxUsbcCpu + 10;
@@ -459,8 +461,11 @@ namespace GHelper.Mode
             if (limit_total > AsusACPI.MaxTotal) return;
             if (limit_total < AsusACPI.MinTotal) return;
 
-            if (limit_cpu > AsusACPI.MaxCPU) return;
-            if (limit_cpu < AsusACPI.MinCPU) return;
+            if (allAMD)
+            {
+                if (limit_cpu > AsusACPI.MaxCPU) return;
+                if (limit_cpu < AsusACPI.MinCPU) return;
+            }
 
             if (limit_fast > AsusACPI.MaxTotal) return;
             if (limit_fast < AsusACPI.MinTotal) return;

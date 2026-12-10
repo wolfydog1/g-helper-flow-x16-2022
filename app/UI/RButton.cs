@@ -6,15 +6,18 @@ namespace GHelper.UI
     {
 
         // Design tokens
-        private const float HoverShiftAmount = 0.04f;
-        private const float ActiveTopLighten = 0.15f;
-        private const float RestTopLighten = 0.1f;
-        private const int ActiveBgTopAlpha = 32;
-        private const float ActiveBgEndFraction = 0.20f;
+        private const float HoverShiftAmount = 0.055f;
+        private const float ActiveTopLighten = 0.18f;
+        private const float RestTopLighten = 0.12f;
+        private const int ActiveBgTopAlpha = 46;
+        private const float ActiveBgEndFraction = 0.42f;
 
         private int borderSize = 5;
         private bool _isHovered = false;
         private bool _isPressed = false;
+        private float _hoverAlpha = 0f; // Smooth hover transition (0-1)
+        private readonly System.Windows.Forms.Timer _hoverAnimTimer = new() { Interval = 16 }; // ~60fps
+        private float _hoverAnimTarget = 0f;
 
         private int borderRadius = 8;
         public int BorderRadius
@@ -82,21 +85,38 @@ namespace GHelper.UI
             FlatAppearance.BorderSize = 0;
             BackColorChanged += (s, e) => UpdateHoverColor();
             UpdateHoverColor();
+            
+            _hoverAnimTimer.Tick += (s, e) =>
+            {
+                float diff = _hoverAnimTarget - _hoverAlpha;
+                if (Math.Abs(diff) < 0.01f)
+                {
+                    _hoverAlpha = _hoverAnimTarget;
+                    _hoverAnimTimer.Stop();
+                }
+                else
+                {
+                    _hoverAlpha += diff * 0.25f;
+                }
+                Invalidate();
+            };
         }
 
         protected override void OnMouseEnter(EventArgs e)
         {
             _isHovered = true;
+            _hoverAnimTarget = 1f;
+            _hoverAnimTimer.Start();
             base.OnMouseEnter(e);
-            Invalidate();
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             _isHovered = false;
             _isPressed = false;
+            _hoverAnimTarget = 0f;
+            _hoverAnimTimer.Start();
             base.OnMouseLeave(e);
-            Invalidate();
         }
 
         protected override void OnMouseDown(MouseEventArgs mevent)
@@ -152,7 +172,7 @@ namespace GHelper.UI
             base.OnPaint(pevent);
 
             float ratio = pevent.Graphics.DpiX / 192.0f;
-            bool isCompactTextButton = Image is null && !(this is RColorButton);
+            bool isCompactTextButton = Image is null;
             int effectiveBorderSize = (isCompactTextButton && Height <= (int)(48 * (pevent.Graphics.DpiX / 96.0f))) ? 3 : borderSize;
             int effectiveBorderRadius = (isCompactTextButton && Height <= (int)(48 * (pevent.Graphics.DpiX / 96.0f))) ? Math.Min(borderRadius, 5) : borderRadius;
 
@@ -166,9 +186,10 @@ namespace GHelper.UI
             {
                 Color baseBg = BackColor.A == 255 ? BackColor : (secondary ? RForm.buttonSecond : RForm.buttonMain);
                 if (baseBg.A < 255) baseBg = Color.FromArgb(255, 36, 36, 36);
+                // Use smooth hover alpha for gradual transition
+                float hoverAmount = _isPressed ? HoverShiftAmount * 2f : (_isHovered ? HoverShiftAmount * _hoverAlpha : 0f);
                 Color fill = !Enabled ? baseBg
-                           : _isPressed ? Shift(baseBg, Color.White, HoverShiftAmount * 2f)
-                           : _isHovered ? Shift(baseBg, Color.White, HoverShiftAmount)
+                           : hoverAmount > 0 ? Shift(baseBg, Color.White, hoverAmount)
                            : baseBg;
                 Color parentBg = (Parent != null && Parent.BackColor.A == 255) ? Parent.BackColor : RForm.formBack;
                 if (parentBg.A < 255) parentBg = Color.FromArgb(255, 28, 28, 28);
@@ -234,8 +255,10 @@ namespace GHelper.UI
 
             if (isCompactTextButton && !string.IsNullOrEmpty(Text))
             {
-                int padX = Math.Max(2, border);
-                Rectangle textRect = new Rectangle(padX, border, Math.Max(4, rectSurface.Width - 2 * padX), Math.Max(4, rectSurface.Height - 2 * border));
+                int padX = border + Math.Max(4, (int)Math.Round(6 * ratio));
+                int rightReserve = (this is RColorButton rcb) ? rcb.GetSwatchReservedWidth() : 0;
+                int availWidth = Math.Max(4, rectSurface.Width - (rightReserve > 0 ? (padX + rightReserve) : (2 * padX)));
+                Rectangle textRect = new Rectangle(padX, border, availWidth, Math.Max(4, rectSurface.Height - 2 * border));
                 TextFormatFlags flags = TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
 
                 Font drawFont = Font;
@@ -278,6 +301,15 @@ namespace GHelper.UI
                 Rectangle borderRect = new Rectangle(border, border, rectSurface.Width - 2 * border, rectSurface.Height - 2 * border);
                 ControlHelper.DrawGradientBorder(pevent.Graphics, borderRect, borderColor, radius, border, PenAlignment.Outset, RForm.flatTheme ? 0f : ActiveTopLighten);
             }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _hoverAnimTimer?.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
     }

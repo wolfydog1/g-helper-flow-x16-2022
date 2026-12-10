@@ -221,6 +221,8 @@ namespace GHelper.USB
             { AuraMode.AuraColorCycle, Properties.Strings.AuraColorCycle },
             { AuraMode.AuraRainbow, Properties.Strings.AuraRainbow },
             { AuraMode.AuraStrobe, Properties.Strings.AuraStrobe },
+            { AuraMode.HEATMAP, "Heatmap" },
+            { AuraMode.BATTERY, "Battery" },
         };
 
         public static Dictionary<AuraMode, string> GetRearModes()
@@ -273,6 +275,14 @@ namespace GHelper.USB
 
         private static void Timer_Elapsed(object? sender, System.Timers.ElapsedEventArgs e)
         {
+            if (AppConfig.HasRearLight() && !InputDispatcher.lidClose && !sessionLock)
+            {
+                if (RearMode == AuraMode.HEATMAP || RearMode == AuraMode.BATTERY)
+                {
+                    ApplyRearTelemetryColor();
+                }
+            }
+
             if (!InputDispatcher.backlightActivity)
                 return;
 
@@ -407,10 +417,14 @@ namespace GHelper.USB
         public static void SleepBrightness()
         {
             if (!AppConfig.IsSleepBacklight() || !AppConfig.Is("keyboard_sleep")) ApplyBrightness(0, "Sleep");
+            if (AppConfig.HasRearLight() && !AppConfig.Is("keyboard_sleep_logo")) ApplyRearBrightness(0, "SleepRear");
         }
 
         public static void ApplyBrightness(int brightness, string log = "Backlight")
         {
+            bool onBattery = SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Online;
+            if (onBattery && AppConfig.Is("rgb_battery_off")) brightness = 0;
+
             if (brightness == 0) backlight = false;
 
             DirectBrightness(brightness, log);
@@ -430,9 +444,28 @@ namespace GHelper.USB
             if (AppConfig.IsAlly()) AsusHid.SetFeatureAura([AsusHid.AURA_ID, 0xBA, 0xC5, 0xC4, (byte)brightness]);
             else
             {
-                AsusHid.WriteInput([AsusHid.INPUT_ID, 0xBA, 0xC5, 0xC4, (byte)brightness], log);
+                // On laptops with a separate rear window light (e.g. Flow Z13 0x18C6),
+                // target only the keyboard PIDs so keyboard idle timeout or tablet mode does not turn off the rear window light.
+                int[]? targetPids = AppConfig.HasRearLight() ? AsusHid.MAIN_AURA_PIDS : null;
+                AsusHid.WriteInput([AsusHid.INPUT_ID, 0xBA, 0xC5, 0xC4, (byte)brightness], log, targetPids);
                 AsusHid.SetFeatureAura([AsusHid.AURA_ID, 0xBA, 0xC5, 0xC4, (byte)brightness]);
             }
+        }
+
+        public static int GetRearBrightness()
+        {
+            return Math.Clamp(AppConfig.Get("rear_brightness", 3), 0, 3);
+        }
+
+        public static void ApplyRearBrightness(int brightness = -1, string log = "RearBrightness")
+        {
+            if (!AppConfig.HasRearLight()) return;
+
+            int effBrightness = brightness >= 0 ? brightness : GetRearBrightness();
+            bool onBattery = SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Online;
+            if (onBattery && AppConfig.Is("rgb_battery_off")) effBrightness = 0;
+
+            AsusHid.WriteInput([AsusHid.INPUT_ID, 0xBA, 0xC5, 0xC4, (byte)effBrightness], log, AsusHid.REAR_LIGHT_PIDS);
         }
 
         static byte[] AuraPowerMessage(AuraPower flags)
@@ -830,6 +863,13 @@ namespace GHelper.USB
             return Color.FromArgb((int)(Color.R * colorDim), (int)(Color.G * colorDim), (int)(Color.B * colorDim));
         }
 
+        public static void ApplyRearTelemetryColor()
+        {
+            if (!AppConfig.HasRearLight()) return;
+            Color c = RearMode == AuraMode.BATTERY ? CustomRGB.GetBatteryColor() : CustomRGB.GetHeatmapColor();
+            AsusHid.Write(new List<byte[]> { AuraMessage(AuraMode.AuraStatic, c, c, 0xeb), MESSAGE_SET, MESSAGE_APPLY }, "RearTelemetry", AsusHid.REAR_LIGHT_PIDS);
+        }
+
         public static void ApplyRearLight()
         {
             if (!AppConfig.HasRearLight()) return;
@@ -837,8 +877,21 @@ namespace GHelper.USB
             RearMode = (AuraMode)AppConfig.Get("rear_mode");
             SetRearColor(AppConfig.Get("rear_color"));
 
+            if (RearMode == AuraMode.HEATMAP || RearMode == AuraMode.BATTERY)
+            {
+                ApplyRearTelemetryColor();
+                ApplyRearBrightness();
+                if (!timer.Enabled)
+                {
+                    timer.Interval = RearMode == AuraMode.HEATMAP ? 2000 : 5000;
+                    timer.Start();
+                }
+                return;
+            }
+
             int _speed = (Speed == AuraSpeed.Normal) ? 0xeb : (Speed == AuraSpeed.Fast) ? 0xf5 : 0xe1;
             AsusHid.Write(new List<byte[]> { AuraMessage(RearMode, RearColor, RearColor, _speed), MESSAGE_SET, MESSAGE_APPLY }, "Rear", AsusHid.REAR_LIGHT_PIDS);
+            ApplyRearBrightness();
         }
 
         public static void ApplyAura()
@@ -862,6 +915,8 @@ namespace GHelper.USB
             if (Mode != AuraMode.AUDIO && Mode != AuraMode.AUDIOPULSE) StopAudio();
 
             Logger.WriteLine($"AuraMode: {Mode}");
+
+            ApplyRearLight();
 
             AsusLampArray.SetMode(Mode);
             if (AsusLampArray.Probing) return;
@@ -964,8 +1019,6 @@ namespace GHelper.USB
 
             if (isACPI)
                 Program.acpi.TUFKeyboardRGB(Mode, Color1, _speed);
-
-            ApplyRearLight();
 
         }
 
@@ -1164,56 +1217,52 @@ namespace GHelper.USB
                 PeripheralsProvider.StreamMouseColor(color);
                 PeripheralsProvider.StreamKeyboardColor(color);
                 if (isACPI) Program.acpi.TUFKeyboardRGB(AuraMode.AuraStatic, color, 0xeb, $"TUF RGB GPU {gpuMode}");
-                AsusHid.Write(new List<byte[]> { AuraMessage(AuraMode.AuraStatic, color, color, 0xeb), MESSAGE_APPLY, MESSAGE_SET });
+                AsusHid.Write(new List<byte[]> { AuraMessage(AuraMode.AuraStatic, color, color, 0xeb), MESSAGE_APPLY, MESSAGE_SET }, "GPUColor", AsusHid.MAIN_AURA_PIDS);
 
             }
 
-            public static void ApplyHeatmap(bool init = false)
+            public static Color GetHeatmapColor()
             {
                 float cTemp = (float)(HardwareControl.GetCPUTemp() ?? 40f);
                 float gTemp = (float)(HardwareControl.gpuTemp ?? 0f);
                 float cpuTemp = Math.Max(cTemp, gTemp);
-                Color color = colorFreeze;
 
-                if (cpuTemp <= tempFreeze) color = colorFreeze;
-                else if (cpuTemp < tempCold) color = ColorUtils.GetWeightedAverage(colorFreeze, colorCold, (cpuTemp - tempFreeze) / (tempCold - tempFreeze));
-                else if (cpuTemp < tempWarm) color = ColorUtils.GetWeightedAverage(colorCold, colorWarm, (cpuTemp - tempCold) / (tempWarm - tempCold));
-                else if (cpuTemp < tempHot) color = ColorUtils.GetWeightedAverage(colorWarm, colorHot, (cpuTemp - tempWarm) / (tempHot - tempWarm));
-                else color = colorHot;
+                if (cpuTemp <= tempFreeze) return colorFreeze;
+                if (cpuTemp < tempCold) return ColorUtils.GetWeightedAverage(colorFreeze, colorCold, (cpuTemp - tempFreeze) / (tempCold - tempFreeze));
+                if (cpuTemp < tempWarm) return ColorUtils.GetWeightedAverage(colorCold, colorWarm, (cpuTemp - tempCold) / (tempWarm - tempCold));
+                if (cpuTemp < tempHot) return ColorUtils.GetWeightedAverage(colorWarm, colorHot, (cpuTemp - tempWarm) / (tempHot - tempWarm));
+                return colorHot;
+            }
 
-                ApplyDirect(color, init);
+            public static void ApplyHeatmap(bool init = false)
+            {
+                ApplyDirect(GetHeatmapColor(), init);
+            }
+
+            public static Color GetBatteryColor()
+            {
+                float battery = (float)HardwareControl.GetBatteryChargePercentage();
+                if (battery < battLow) return colorLow;
+                if (battery < battMid)
+                {
+                    float t = (battery - battLow) / (battMid - battLow);
+                    return ColorUtils.GetWeightedAverage(colorLow, colorMid, t);
+                }
+                if (battery < battHigh)
+                {
+                    float t = (battery - battMid) / (battHigh - battMid);
+                    return ColorUtils.GetWeightedAverage(colorMid, colorHigh, t);
+                }
+                return colorHigh;
             }
 
             public static void ApplyBattery()
             {
-                float battery = (float)HardwareControl.GetBatteryChargePercentage();
-                Color color = colorLow;
-
-                if (battery < battLow)
-                {
-                    color = colorLow;
-                }
-                else if (battery < battMid)
-                {
-                    // Low → Mid
-                    float t = (battery - battLow) / (battMid - battLow);
-                    color = ColorUtils.GetWeightedAverage(colorLow, colorMid, t);
-                }
-                else if (battery < battHigh)
-                {
-                    // Mid → High
-                    float t = (battery - battMid) / (battHigh - battMid);
-                    color = ColorUtils.GetWeightedAverage(colorMid, colorHigh, t);
-                }
-                else
-                {
-                    color = colorHigh;
-                }
-
+                Color color = GetBatteryColor();
                 if (AppConfig.IsAlly()) color = ColorDim(color);
                 PeripheralsProvider.StreamMouseColor(color);
                 PeripheralsProvider.StreamKeyboardColor(color);
-                AsusHid.Write(new List<byte[]> { AuraMessage(AuraMode.AuraStatic, color, color, 0xeb), MESSAGE_APPLY, MESSAGE_SET });
+                AsusHid.Write(new List<byte[]> { AuraMessage(AuraMode.AuraStatic, color, color, 0xeb), MESSAGE_APPLY, MESSAGE_SET }, "BatteryRGB", AsusHid.MAIN_AURA_PIDS);
                 if (isACPI) Program.acpi.TUFKeyboardRGB(AuraMode.AuraStatic, color, 0xeb);
             }
 

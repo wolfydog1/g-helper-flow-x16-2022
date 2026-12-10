@@ -1,4 +1,4 @@
-﻿using GHelper.Helpers;
+using GHelper.Helpers;
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
@@ -68,6 +68,21 @@ namespace GHelper.AnimeMatrix
 
                 matrixTimer = new System.Timers.Timer(100);
                 matrixTimer.Elapsed += MatrixTimer_Elapsed;
+
+                // Subscribe to settings visibility changes for adaptive throttling
+                settings.VisibleChanged += (s, e) =>
+                {
+                    if (!settings.Visible && matrixTimer.Enabled)
+                    {
+                        // Throttle to 500ms when hidden (still renders, but less frequently)
+                        matrixTimer.Interval = 500;
+                    }
+                    else if (settings.Visible && matrixTimer.Enabled)
+                    {
+                        // Restore 100ms when visible
+                        matrixTimer.Interval = 100;
+                    }
+                };
 
             }
             catch (Exception ex)

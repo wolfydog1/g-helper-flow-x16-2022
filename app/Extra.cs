@@ -71,6 +71,8 @@ namespace GHelper
               {"smartcharge", "Toggle Smart Charge"},
               {"audiooutput", "Cycle Audio Output Device"},
               {"trimram", "Trim Standby RAM"},
+              {"posturebar", "Toggle Touch Posture Bar"},
+              {"osk", "Open Touch Keyboard (OSK)"},
               {"micmute", Properties.Strings.MuteMic},
               {"ghelper", Properties.Strings.OpenGHelper},
               {"overlay", Properties.Strings.Overlay},
@@ -150,15 +152,13 @@ namespace GHelper
                 if (!combo.Visible)
                 {
                     txbox.Visible = false;
+                    SyncBindingsTableColumns();
                     return;
                 }
                 string selectedKey = (combo.SelectedItem as ComboOption)?.Key ?? "";
                 bool isCustom = string.Equals(selectedKey, "custom", StringComparison.OrdinalIgnoreCase);
                 txbox.Visible = isCustom;
-                if (combo.Parent is TableLayoutPanel tlp)
-                {
-                    tlp.SetColumnSpan(combo, isCustom ? 1 : 2);
-                }
+                SyncBindingsTableColumns();
             }
 
             combo.SelectionChangeCommitted += delegate
@@ -199,6 +199,41 @@ namespace GHelper
             SyncCustomBoxVisibility();
         }
 
+        private void SyncBindingsTableColumns()
+        {
+            if (tableBindings == null || tableBindings.ColumnStyles.Count < 3) return;
+            bool anyCustomVisible =
+                (comboM1.Visible && textM1.Visible) ||
+                (comboM2.Visible && textM2.Visible) ||
+                (comboM3.Visible && textM3.Visible) ||
+                (comboM4.Visible && textM4.Visible) ||
+                (comboM5.Visible && textM5.Visible) ||
+                (comboFNF4.Visible && textFNF4.Visible) ||
+                (comboFNC.Visible && textFNC.Visible) ||
+                (comboFNV.Visible && textFNV.Visible) ||
+                (comboFNE.Visible && textFNE.Visible);
+
+            tableBindings.SuspendLayout();
+            tableBindings.ColumnStyles[0].SizeType = SizeType.Percent;
+            tableBindings.ColumnStyles[0].Width = 26F;
+            if (anyCustomVisible)
+            {
+                tableBindings.ColumnStyles[1].SizeType = SizeType.Percent;
+                tableBindings.ColumnStyles[1].Width = 37F;
+                tableBindings.ColumnStyles[2].SizeType = SizeType.Percent;
+                tableBindings.ColumnStyles[2].Width = 37F;
+            }
+            else
+            {
+                tableBindings.ColumnStyles[1].SizeType = SizeType.Percent;
+                tableBindings.ColumnStyles[1].Width = 74F;
+                tableBindings.ColumnStyles[2].SizeType = SizeType.Absolute;
+                tableBindings.ColumnStyles[2].Width = 0F;
+            }
+            tableBindings.ResumeLayout(true);
+            panelBindings?.PerformLayout();
+        }
+
         public Extra()
         {
             InitializeComponent();
@@ -237,10 +272,11 @@ namespace GHelper
             tableTabs.Controls.Add(buttonTabAuto, 3, 0);
             tableTabs.Controls.Add(buttonTabSystem, 4, 0);
             tableTabs.Controls.Add(buttonTabAppearance, 5, 0);
-            tableTabs.Dock = DockStyle.Bottom;
-            tableTabs.Margin = new Padding(0, 8, 0, 0);
-            tableTabs.Padding = new Padding(0, 6, 0, 2);
+            tableTabs.Dock = DockStyle.Top;
+            tableTabs.Margin = new Padding(0, 0, 0, 8);
+            tableTabs.Padding = new Padding(0, 0, 0, 6);
             tableTabs.ResumeLayout(true);
+            tableTabs.SendToBack();
 
             panelAutoHeader = new Panel
             {
@@ -380,7 +416,27 @@ namespace GHelper
                 labelM2.Text = "FN+F3";
                 labelM3.Text = "FN+F4";
                 labelM4.Visible = comboM4.Visible = textM4.Visible = AppConfig.IsM4Button();
+                if (AppConfig.IsZ13())
+                {
+                    labelM4.Text = "ROG / M4 Key";
+                    labelM5.Text = "Cmd / Side Key";
+                    labelM5.Visible = comboM5.Visible = textM5.Visible = true;
+                    toolTip.SetToolTip(labelM5, "Flow Z13 Side Command Center Key (Single-press = selected action, Double-press = Floating Posture Touch Bar)");
+                    SetKeyCombo(comboM5, textM5, "cc");
+                }
                 labelFNF4.Visible = comboFNF4.Visible = textFNF4.Visible = false;
+            }
+
+            labelFNC.Text = "FN+C";
+            labelFNV.Text = "FN+V";
+            labelFNE.Text = "FN+NmEnt";
+
+            foreach (var keyLbl in new[] { labelM1, labelM2, labelM3, labelM4, labelM5, labelFNF4, labelFNC, labelFNV, labelFNE })
+            {
+                keyLbl.AutoSize = false;
+                keyLbl.Dock = DockStyle.Fill;
+                keyLbl.TextAlign = ContentAlignment.MiddleLeft;
+                keyLbl.Padding = new Padding(4, 0, 4, 0);
             }
 
             if (AppConfig.IsVivoZenPro())
@@ -964,11 +1020,18 @@ namespace GHelper
                 panelAuto
             );
 
+            bool hasMiniled = ScreenControl.IsMiniledSupported();
+            int maxHz = AppConfig.Get("max_frequency", 165);
+
             var cbCreator = CreateExtraCheckBox(
-                "Creator Mode: Auto-enable 512-Zone Mini-LED & 165Hz in creative apps",
+                hasMiniled
+                    ? $"Creator Mode: Auto-enable 512-Zone Mini-LED & {maxHz}Hz in creative apps"
+                    : $"Creator Mode: Auto-enable {maxHz}Hz & Overdrive in creative apps",
                 GameWatcher.IsCreatorAppsEnabled(),
                 (s, e) => GameWatcher.ToggleCreatorApps(((RCheckBox)s!).Checked),
-                "Automatically enables 512-Zone Mini-LED local dimming and maximum refresh rate when creative applications are in the foreground on AC power.",
+                hasMiniled
+                    ? "Automatically enables 512-Zone Mini-LED local dimming and maximum refresh rate when creative applications are in the foreground on AC power."
+                    : "Automatically enables maximum refresh rate and panel Overdrive when creative applications are in the foreground on AC power.",
                 panelAuto
             );
 
@@ -993,6 +1056,14 @@ namespace GHelper
                 panelAuto
             );
 
+            var cbAiLlm = CreateExtraCheckBox(
+                "AI / Local LLM Booster: Auto-trim RAM & boost APU (Ollama / LM Studio)",
+                GameWatcher.IsAiLlmAppsEnabled(),
+                (s, e) => GameWatcher.ToggleAiLlmApps(((RCheckBox)s!).Checked),
+                "Automatically trims Windows Standby RAM before model loads and switches to sustained APU power on AC when Ollama, LM Studio, llama.cpp, Jan, or AnythingLLM is active, without wasting battery on 180Hz display Overdrive.",
+                panelAuto
+            );
+
             // Order panelAuto top-to-bottom
             btnAppRules.BringToFront();
             cbPostureBar.BringToFront();
@@ -1002,6 +1073,7 @@ namespace GHelper
             cbPalmReject.BringToFront();
             cbIndieSilent.BringToFront();
             cbCreator.BringToFront();
+            cbAiLlm.BringToFront();
             cbGameWifi.BringToFront();
             cbLowBatSaver.BringToFront();
 
@@ -1157,7 +1229,6 @@ namespace GHelper
 
         private Action? _syncAppearanceCombos;
         private int _baseFormClientWidth = 0;
-        private int _unifiedTabClientHeight = 0;
 
         public void ShowTab(int index)
         {
@@ -1167,6 +1238,7 @@ namespace GHelper
             try
             {
                 AutoScrollPosition = new Point(0, 0);
+                tableTabs.SendToBack();
 
                 buttonTabKeyboard.Activated = (index == 0);
                 buttonTabLighting.Activated = (index == 1);
@@ -1208,6 +1280,7 @@ namespace GHelper
                 panelACPI.Visible = (index == 2 && _hasACPI);
                 if (index == 2)
                 {
+                    panelPowerHeader.BringToFront();
                     panelPower.BringToFront();
                     panelAPU.BringToFront();
                     panelCores.BringToFront();
@@ -1283,27 +1356,16 @@ namespace GHelper
             ClientSize = new Size(_baseFormClientWidth, ClientSize.Height);
             PerformLayout();
 
-            if (_unifiedTabClientHeight <= 0)
-            {
-                int basePad = Padding.Top + Padding.Bottom + tableTabs.Height + tableTabs.Margin.Vertical + 14;
-                int h0 = basePad + panelBindingsHeader.PreferredSize.Height + panelBindings.PreferredSize.Height;
-                int h1 = basePad + panelBacklightHeader.PreferredSize.Height + panelBacklight.PreferredSize.Height;
-                int h2 = basePad + panelPower.PreferredSize.Height;
-                int h3 = basePad + panelAutoHeader.PreferredSize.Height + panelAuto.PreferredSize.Height;
-                int h4 = basePad + panelSettingsHeader.PreferredSize.Height + panelServices.PreferredSize.Height + panelSettings.PreferredSize.Height;
-                int h5 = basePad + panelAppearanceHeader.PreferredSize.Height + panelAppearance.PreferredSize.Height;
-                _unifiedTabClientHeight = new[] { h0, h1, h2, h3, h4, h5 }.Max();
-            }
-
             int contentHeight = Padding.Top + Padding.Bottom + tableTabs.Height + tableTabs.Margin.Vertical;
             foreach (Control ctrl in Controls)
             {
                 if (!ctrl.Visible || ctrl == tableTabs) continue;
                 ctrl.PerformLayout();
-                contentHeight += ctrl.Height + ctrl.Margin.Vertical;
+                int ctrlH = ctrl.AutoSize ? Math.Max(ctrl.Height, ctrl.PreferredSize.Height) : ctrl.Height;
+                contentHeight += ctrlH + ctrl.Margin.Vertical;
             }
 
-            int measuredClientHeight = Math.Max(contentHeight + 8, _unifiedTabClientHeight);
+            int measuredClientHeight = contentHeight + 10;
             int desiredTotalHeight = measuredClientHeight + borderChromeHeight;
 
             if (desiredTotalHeight > maxAllowedHeight)
@@ -1871,19 +1933,38 @@ namespace GHelper
             }.Start();
         }
 
-        private void InitVramMem()
+        private int _vramUnitMb = 512;
+
+        public void InitVramMem()
         {
             int unitMb = 0;
-            if (PawnIO.CpuInfo.IsAMD) vramOptions = Program.acpi.GetVramOptions(out unitMb);
+            int totalRamGb = 32;
+            comboAPU.SelectedIndexChanged -= ComboAPU_SelectedIndexChanged;
+
+            if (PawnIO.CpuInfo.IsAMD)
+                vramOptions = Program.acpi.GetFlowZ13VramOptions(out unitMb, out totalRamGb);
 
             if (vramOptions.Length > 0)
             {
+                _vramUnitMb = unitMb > 0 ? unitMb : 512;
+                if (AppConfig.IsZ13())
+                    labelAPUMem.Text = $"GPU / VRAM Setup ({totalRamGb}GB Flow Z13)";
+
+                comboAPU.Width = 420;
+                comboAPU.Left = panelAPU.ClientSize.Width - comboAPU.Width - 22;
                 comboAPU.Items.Clear();
                 foreach (int option in vramOptions)
-                    comboAPU.Items.Add(option == 0 ? Properties.Strings.AutoMode : ((double)option * unitMb / 1024).ToString("0.#") + "G");
+                    comboAPU.Items.Add(AsusACPI.FormatVramOptionLabel(option, _vramUnitMb, totalRamGb));
 
                 int current = Program.acpi.GetVramMem();
-                if (current == 0) current = AppConfig.Get("vram_mem", 0);
+                int bootRaw = Program.acpi.GetBootVramMem();
+                if (AppConfig.IsZ13())
+                {
+                    string bootSuffix = (current != bootRaw && !(current == 224 && bootRaw == 192))
+                        ? $" • {AsusACPI.FormatVramOptionLabel(bootRaw, _vramUnitMb, totalRamGb, compact: true)} Boot"
+                        : "";
+                    labelAPUMem.Text = $"GPU / VRAM Setup ({totalRamGb}GB Flow Z13{bootSuffix})";
+                }
 
                 comboAPU.SelectedIndex = Math.Max(0, Array.IndexOf(vramOptions, current));
             }
@@ -1906,20 +1987,25 @@ namespace GHelper
         private void ComboAPU_SelectedIndexChanged(object? sender, EventArgs e)
         {
             int mem = comboAPU.SelectedIndex;
+            if (mem < 0) return;
 
-            if (vramOptions.Length == 0) Program.acpi.SetAPUMem(mem);
+            if (vramOptions.Length == 0)
+            {
+                Program.acpi.SetAPUMem(mem);
+                DialogResult dialogResult = MessageBox.Show(Properties.Strings.AlertAPUMemoryRestart, Properties.Strings.AlertAPUMemoryRestartTitle, MessageBoxButtons.YesNo);
+                if (dialogResult == DialogResult.Yes)
+                {
+                    Process.Start(new ProcessStartInfo("shutdown", "/r /t 1") { CreateNoWindow = true, UseShellExecute = false });
+                }
+            }
+            else if (Program.settingsForm != null)
+            {
+                Program.settingsForm.ApplyVramOptionWithPrompt(vramOptions[mem], _vramUnitMb);
+            }
             else
             {
-                Program.acpi.SetVramMem(vramOptions[mem]);
-                AppConfig.Set("vram_mem", vramOptions[mem]);
+                Program.acpi.SetFlowZ13VramMem(vramOptions[mem], _vramUnitMb);
             }
-
-            DialogResult dialogResult = MessageBox.Show(Properties.Strings.AlertAPUMemoryRestart, Properties.Strings.AlertAPUMemoryRestartTitle, MessageBoxButtons.YesNo);
-            if (dialogResult == DialogResult.Yes)
-            {
-                Process.Start(new ProcessStartInfo("shutdown", "/r /t 1") { CreateNoWindow = true, UseShellExecute = false });
-            }
-
         }
 
         private void CheckBootSound_CheckedChanged(object? sender, EventArgs e)
@@ -2099,9 +2185,12 @@ namespace GHelper
                 // Add USB-C PD Power Cap Selector & Battery Health Analytics rows directly into tablePower for pixel-perfect column alignment
                 bool isPlugged = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online;
                 bool isUsbC = isPlugged && Program.currentSource == Program.PowerSource.USBC;
+                string acWattageLabel = AppConfig.ContainsModel("GZ302") ? "200W AC"
+                                      : (AppConfig.IsZ13() || AppConfig.IsX13()) ? "130W AC"
+                                      : "240W AC";
                 string chargerText = !isPlugged ? "Battery"
                                    : isUsbC ? "USB-C PD"
-                                   : "240W AC";
+                                   : acWattageLabel;
 
                 var lblUsbcCap = new Label
                 {
@@ -2124,14 +2213,25 @@ namespace GHelper
                     FlatStyle = FlatStyle.Flat,
                     Margin = new Padding(3, 5, 3, 5)
                 };
-                var usbcCapOptions = new (int watts, string label)[]
-                {
-                    (25, "25W Cap (65W Travel USB-C)"),
-                    (35, "35W Cap (100W Balanced)"),
-                    (45, "45W Cap (100W Performance)"),
-                    (55, "55W Cap (Max USB-C Draw)")
-                };
-                int curUsbcCap = AppConfig.Get("max_usbc_cpu", 35);
+                var usbcCapOptions = AppConfig.NoGpu()
+                    ? new (int watts, string label)[]
+                    {
+                        (25, "25W Cap (65W Travel USB-C)"),
+                        (35, "35W Cap (Quiet USB-C)"),
+                        (45, "45W Cap (Balanced USB-C)"),
+                        (55, "55W Cap (100W Standard PD)"),
+                        (65, "65W Cap (100W Unified APU)"),
+                        (75, "75W Cap (Max 100W/140W PD)")
+                    }
+                    : new (int watts, string label)[]
+                    {
+                        (25, "25W Cap (65W Travel USB-C)"),
+                        (35, "35W Cap (100W Balanced)"),
+                        (45, "45W Cap (100W Performance)"),
+                        (55, "55W Cap (Max USB-C Draw)")
+                    };
+                int defaultPdCap = AppConfig.NoGpu() ? 65 : 35;
+                int curUsbcCap = AppConfig.Get("max_usbc_cpu", defaultPdCap);
                 foreach (var opt in usbcCapOptions)
                     cbUsbcCap.Items.Add(new ComboOption(opt.watts.ToString(), opt.label));
                 SelectComboKey(cbUsbcCap, curUsbcCap.ToString());

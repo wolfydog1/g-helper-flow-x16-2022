@@ -50,7 +50,7 @@ namespace PawnIO
                 statusCallback?.Invoke("Installing PawnIO driver silently...");
                 Logger.WriteLine("Running PawnIO installer: " + setupPath);
 
-                var psi = new ProcessStartInfo(setupPath, "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART")
+                var psi = new ProcessStartInfo(setupPath, "-install -silent")
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true

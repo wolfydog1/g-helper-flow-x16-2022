@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
@@ -9,9 +9,43 @@ namespace GHelper.UI
         private const int TextLeftPad = 1;
         public bool UseCustomTextPadding = true;
 
+        // Smooth hover animation on dropdown button
+        private float _hoverAlpha = 0f;
+        private float _hoverTarget = 0f;
+        private readonly System.Windows.Forms.Timer _hoverAnimTimer = new() { Interval = 16 }; // ~60fps
+
         public RComboBox()
         {
             DrawMode = UseCustomTextPadding ? DrawMode.OwnerDrawFixed : DrawMode.Normal;
+
+            _hoverAnimTimer.Tick += (s, e) =>
+            {
+                float diff = _hoverTarget - _hoverAlpha;
+                if (Math.Abs(diff) < 0.01f)
+                {
+                    _hoverAlpha = _hoverTarget;
+                    _hoverAnimTimer.Stop();
+                }
+                else
+                {
+                    _hoverAlpha += diff * 0.25f;
+                }
+                Invalidate();
+            };
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _hoverTarget = 1f;
+            _hoverAnimTimer.Start();
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _hoverTarget = 0f;
+            _hoverAnimTimer.Start();
+            base.OnMouseLeave(e);
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
@@ -254,6 +288,13 @@ namespace GHelper.UI
                     if (DropDownStyle == ComboBoxStyle.DropDown)
                         using (var b = new SolidBrush(innerBorderColor))
                             g.FillRectangle(b, innerInnerBorder);
+                    // Subtle hover highlight on dropdown button
+                    if (_hoverAlpha > 0.01f && dropDownRect.Width > 0)
+                    {
+                        int highlightAlpha = (int)(_hoverAlpha * 30); // Subtle highlight
+                        using var hoverBrush = new SolidBrush(Color.FromArgb(highlightAlpha, 255, 255, 255));
+                        g.FillRectangle(hoverBrush, dropDownRect);
+                    }
                     if (RForm.flatTheme)
                         using (var p = new Pen(BackColor))
                             DrawRoundedRectangle(g, p, outerBorder, outerRadius, outerRadius);
@@ -266,6 +307,12 @@ namespace GHelper.UI
             }
             else
                 base.WndProc(ref m);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) _hoverAnimTimer.Dispose();
+            base.Dispose(disposing);
         }
 
         private const int WM_PAINT = 0xF;

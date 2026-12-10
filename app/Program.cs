@@ -135,15 +135,6 @@ namespace GHelper
             Logger.WriteLine("----------------------");
             Logger.WriteLine("App launched: " + AppConfig.GetModel() + " :" + Assembly.GetExecutingAssembly().GetName().Version.ToString() + CultureInfo.CurrentUICulture + (ProcessHelper.IsUserAdministrator() ? "." : ""));
 
-            settingsForm = new SettingsForm();
-            modeControl = new ModeControl();
-            gpuControl = new GPUModeControl(settingsForm);
-            allyControl = new AllyControl(settingsForm);
-            clamshellControl = new ClamshellModeControl();
-            toast = new ToastForm();
-
-            hardwareOverlay = new HardwareOverlay();
-
             ProcessHelper.CheckAlreadyRunning();
             ProcessHelper.SetPriority();
 
@@ -166,6 +157,15 @@ namespace GHelper
                 Application.Exit();
                 return;
             }
+
+            settingsForm = new SettingsForm();
+            modeControl = new ModeControl();
+            gpuControl = new GPUModeControl(settingsForm);
+            allyControl = new AllyControl(settingsForm);
+            clamshellControl = new ClamshellModeControl();
+            toast = new ToastForm();
+
+            hardwareOverlay = new HardwareOverlay();
 
             ProcessHelper.KillSmartDisplayControl();
             AsusService.StopOnStartup();
@@ -472,13 +472,21 @@ namespace GHelper
             {
                 if (source == PowerSource.USBC)
                 {
-                    int maxCpu = AppConfig.Get("max_usbc_cpu", 35);
-                    int maxGpu = AppConfig.Get("max_usbc_gpu", 45);
-                    toast?.RunToast($"USB-C PD Connected • Power Limited ({maxCpu}W CPU / {maxGpu}W GPU)", ToastIcon.Charger);
+                    if (AppConfig.NoGpu())
+                    {
+                        int maxApu = AppConfig.Get("max_usbc_cpu", 65);
+                        toast?.RunToast($"USB-C PD Connected • APU Capped ({maxApu}W SPL / {maxApu + 10}W fPPT)", ToastIcon.Charger);
+                    }
+                    else
+                    {
+                        int maxCpu = AppConfig.Get("max_usbc_cpu", 35);
+                        int maxGpu = AppConfig.Get("max_usbc_gpu", 45);
+                        toast?.RunToast($"USB-C PD Connected • Power Limited ({maxCpu}W CPU / {maxGpu}W GPU)", ToastIcon.Charger);
+                    }
                 }
                 else if (source == PowerSource.Barrel)
                 {
-                    toast?.RunToast("Barrel Charger Connected • Full Power Restored", ToastIcon.Charger);
+                    toast?.RunToast("AC Adapter Connected • Full Power Restored", ToastIcon.Charger);
                 }
             }
         }
@@ -567,6 +575,9 @@ namespace GHelper
 
         static void OnExit(object sender, EventArgs e)
         {
+            // Flush any pending log entries before exit
+            Logger.FlushAndClose();
+
             if (trayIcon is not null)
             {
                 trayIcon.Visible = false;

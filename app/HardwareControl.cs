@@ -91,7 +91,7 @@ public static class HardwareControl
 
     static bool isPZ13 = AppConfig.IsPZ13();
     static bool isAlly = AppConfig.IsAlly();
-    static bool isAMDiGPU = AppConfig.IsAMDiGPU();
+    public static bool isAMDiGPU = AppConfig.IsAMDiGPU();
 
     static bool _chargeWatt = AppConfig.Is("charge_watt");
 
@@ -757,6 +757,15 @@ public static class HardwareControl
         if (isAMDiGPU && gpuTemp is null)
             try { gpuTemp = AmdApu().GetiGpuSensors().temp; } catch { }
 
+        if (gpuHotspotTemp is null && (isAMDiGPU || GpuControl is AmdGpuControl))
+        {
+            try
+            {
+                gpuHotspotTemp = (GpuControl as AmdGpuControl)?.GetHotspotTemp() ?? AmdApu().GetHotspotTemp();
+            }
+            catch { }
+        }
+
         return gpuTemp;
     }
 
@@ -811,6 +820,26 @@ public static class HardwareControl
             var clocks = nvCtrl.GetLiveClocks();
             gpuCoreClockMhz = clocks?.coreMhz;
             gpuMemClockMhz = clocks?.memMhz;
+        }
+        else if (GpuControl is AmdGpuControl amdCtrl)
+        {
+            var clocks = amdCtrl.GetLiveClocks();
+            gpuCoreClockMhz = clocks.coreMhz;
+            gpuMemClockMhz = clocks.memMhz;
+        }
+        else if (isAMDiGPU)
+        {
+            try
+            {
+                var clocks = AmdApu().GetLiveClocks();
+                gpuCoreClockMhz = clocks.coreMhz;
+                gpuMemClockMhz = clocks.memMhz;
+            }
+            catch
+            {
+                gpuCoreClockMhz = null;
+                gpuMemClockMhz = null;
+            }
         }
         else
         {
@@ -1302,7 +1331,8 @@ public static class HardwareControl
         if (log || (DateTime.Now - _lastSensorLog).TotalSeconds >= 30)
         {
             _lastSensorLog = DateTime.Now;
-            Logger.WriteLine($"Sensors -> CPU: {cpuTemp}°C ({cpuFan}), GPU: {gpuTemp}°C ({gpuFan}), Mid: {midTemp}°C ({midFan}) [rawMid={rawMidFan}]{(xgmFan is not null ? $" XGM: {xgmTemp}°C ({xgmFan})" : "")}");
+            string midLog = midFan is not null ? $", Mid: {midTemp}°C ({midFan}) [rawMid={rawMidFan}]" : "";
+            Logger.WriteLine($"Sensors -> CPU: {cpuTemp}°C ({cpuFan}), GPU: {gpuTemp}°C ({gpuFan}){midLog}{(xgmFan is not null ? $" XGM: {xgmTemp}°C ({xgmFan})" : "")}");
         }
 
         var ram = GetRAMInfo();
@@ -1557,6 +1587,7 @@ public static class HardwareControl
 
     public static void RecreateGpuControl()
     {
+        try { _amdApuControl?.ResetVramCache(); } catch { }
         if (AppConfig.NoGpu()) return;
         try
         {
