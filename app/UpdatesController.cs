@@ -1,6 +1,7 @@
 using GHelper.Helpers;
 using Microsoft.Win32;
 using System.Management;
+using System.Reflection;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -104,6 +105,60 @@ namespace GHelper
             return updates;
         }
 
+        /// <summary>
+        /// Checks GitHub for the latest G-Helper release itself and returns a synthetic row
+        /// (category "G-Helper") so the Updates window also reports app software updates.
+        /// </summary>
+        public async Task<DriverUpdate?> FetchAppUpdateAsync(CancellationToken token = default)
+        {
+            try
+            {
+                var json = await _httpClient.GetStringAsync("https://api.github.com/repos/wolfydog1/g-helper-flow-x16-2022/releases/latest", token);
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+
+                var tag = root.GetProperty("tag_name").ToString();
+                var remote = tag.TrimStart('v');
+                var published = root.GetProperty("published_at").ToString();
+                var date = published.Length >= 10 ? published.Substring(0, 10).Replace('-', '/') : published;
+
+                string url = root.GetProperty("html_url").ToString();
+                var assets = root.GetProperty("assets");
+                for (int i = 0; i < assets.GetArrayLength(); i++)
+                {
+                    var dl = assets[i].GetProperty("browser_download_url").ToString();
+                    if (dl.Contains(".zip")) { url = dl; break; }
+                }
+
+                var appVersion = Assembly.GetExecutingAssembly().GetName().Version;
+                string installed = appVersion is null ? "0.0.0" : $"{appVersion.Major}.{appVersion.Minor}.{appVersion.Build}";
+
+                int status = STATUS_UPTODATE;
+                if (Version.TryParse(remote, out var rv) && Version.TryParse(installed, out var iv) && rv > iv)
+                    status = STATUS_NEW;
+
+                Logger.WriteLine($"App update check: installed {installed} vs latest {remote} = {status}");
+
+                return new DriverUpdate
+                {
+                    categoryName = "G-Helper",
+                    title = "G-Helper App (Flow X16 & Convertible Edition)",
+                    version = remote,
+                    downloadUrl = url,
+                    date = date,
+                    hardwares = Array.Empty<string>(),
+                    status = status,
+                    tip = $"Download: {remote}\nInstalled: {installed}"
+                };
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Logger.WriteLine("App update check failed: " + ex.Message);
+                return null;
+            }
+        }
+
         public void ResolveStatus(List<DriverUpdate> updates, int type, string bios, CancellationToken token = default)
         {
             if (type != 0)
@@ -133,6 +188,13 @@ namespace GHelper
             for (int n = 0; n < updates.Count; n++)
             {
                 token.ThrowIfCancellationRequested();
+                if (updates[n].categoryName == "G-Helper")
+                {
+                    // App row carries its own pre-resolved status; skip local driver inventory
+                    installed[n] = null;
+                    source[n] = "app version";
+                    continue;
+                }
                 installed[n] = ResolveInstalledVersion(inventory, updates[n], out source[n]);
                 if ((installed[n] is null || Major(installed[n]!) != Major(updates[n].version)) && updates[n].hardwares.Length > 0)
                     foreach (var h in updates[n].hardwares) needStaged.Add(h);
@@ -146,7 +208,7 @@ namespace GHelper
             for (int n = 0; n < updates.Count; n++)
             {
                 var u = updates[n];
-                if (u.status == STATUS_HIDDEN) continue;
+                if (u.status == STATUS_HIDDEN || u.categoryName == "G-Helper") continue;
 
                 var version = installed[n];
                 if ((version is null || Major(version) != Major(u.version)) && staged is not null && u.hardwares.Length > 0)

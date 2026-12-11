@@ -90,6 +90,22 @@ namespace GHelper
                 try
                 {
                     var updates = await controller.FetchUpdates(url, token);
+
+                    // Also check for G-Helper's own app updates (drivers table only), with a short timeout
+                    if (type == 0)
+                    {
+                        var appTask = controller.FetchAppUpdateAsync(token);
+                        if (await Task.WhenAny(appTask, Task.Delay(6000, CancellationToken.None)) == appTask)
+                        {
+                            try
+                            {
+                                var appUpdate = await appTask;
+                                if (appUpdate is not null) updates.Insert(0, appUpdate.Value);
+                            }
+                            catch { /* app update check is best-effort */ }
+                        }
+                    }
+
                     if (IsDisposed) return;
                     Invoke(() => RenderTable(updates, table));
                     try { controller.ResolveStatus(updates, type, bios, token); }

@@ -2040,73 +2040,7 @@ namespace GHelper
             contextMenuStrip.Items.Add(_menuSensorHeader);
             contextMenuStrip.Items.Add("-");
 
-            // --- 1-Click Scenario Presets Submenu ---
-            string scenarioLabel = !string.IsNullOrEmpty(FlowFeaturesHelper.ActiveScenarioName)
-                ? $"Quick Scenarios ({FlowFeaturesHelper.ActiveScenarioName})"
-                : "Quick Scenarios (1-Click Presets)";
-            var menuScenarios = new ToolStripMenuItem(scenarioLabel) { Margin = padding };
-            menuScenarios.DropDown.BackColor = this.BackColor;
-            menuScenarios.DropDown.ForeColor = this.ForeColor;
-
-            bool hasMiniled = ScreenControl.IsMiniledSupported();
-            int maxHz = AppConfig.Get("max_frequency", 165);
-
-            var scGaming = new ToolStripMenuItem(hasMiniled
-                ? $"Gaming Unleashed (Turbo • {maxHz}Hz+OD • 512Z Mini-LED)"
-                : $"Gaming Unleashed (Turbo • {maxHz}Hz+OD)")
-            {
-                Margin = padding,
-                Checked = FlowFeaturesHelper.ActiveScenarioName == "Gaming Unleashed"
-            };
-            scGaming.Click += (s, e) => FlowFeaturesHelper.ApplyScenario(ScenarioPreset.Gaming);
-            menuScenarios.DropDownItems.Add(scGaming);
-
-            var scCreator = new ToolStripMenuItem(hasMiniled
-                ? "HDR Creator Studio (Balanced • HDR • 512Z • DCI-P3)"
-                : $"HDR Creator Studio (Balanced • HDR • {maxHz}Hz • DCI-P3)")
-            {
-                Margin = padding,
-                Checked = FlowFeaturesHelper.ActiveScenarioName == "HDR Creator Studio"
-            };
-            scCreator.Click += (s, e) => FlowFeaturesHelper.ApplyScenario(ScenarioPreset.CreatorHDR);
-            menuScenarios.DropDownItems.Add(scCreator);
-
-            var scStudy = new ToolStripMenuItem(hasMiniled
-                ? "Silent Study / Eco (Silent • 60Hz • 1Z Clarity)"
-                : "Silent Study / Eco (Silent • 60Hz • Eco)")
-            {
-                Margin = padding,
-                Checked = FlowFeaturesHelper.ActiveScenarioName == "Silent Study / Eco"
-            };
-            scStudy.Click += (s, e) => FlowFeaturesHelper.ApplyScenario(ScenarioPreset.SilentStudy);
-            menuScenarios.DropDownItems.Add(scStudy);
-
-            var scTablet = new ToolStripMenuItem(hasMiniled
-                ? "Tablet / Stylus Note (Silent • Pen-Only • 1Z • Auto-Rotate)"
-                : "Tablet / Stylus Note (Silent • Pen-Only • Auto-Rotate)")
-            {
-                Margin = padding,
-                Checked = FlowFeaturesHelper.ActiveScenarioName == "Tablet / Stylus Note"
-            };
-            scTablet.Click += (s, e) => FlowFeaturesHelper.ApplyScenario(ScenarioPreset.TabletNote);
-            menuScenarios.DropDownItems.Add(scTablet);
-
-            if (FlowFeaturesHelper.HasScenarioUndo)
-            {
-                menuScenarios.DropDownItems.Add("-");
-                var scUndo = new ToolStripMenuItem("Undo Last Scenario (Restore Previous Settings)") { Margin = padding };
-                scUndo.Click += (s, e) => FlowFeaturesHelper.UndoScenario();
-                menuScenarios.DropDownItems.Add(scUndo);
-            }
-
-            contextMenuStrip.Items.Add(menuScenarios);
-            contextMenuStrip.Items.Add("-");
-
-            var title = new ToolStripMenuItem(Properties.Strings.PerformanceMode);
-            title.Margin = padding;
-            title.Enabled = false;
-            contextMenuStrip.Items.Add(title);
-
+            // --- Performance Modes (inline one-click access) ---
             foreach (var mode in Modes.GetDictonary())
             {
                 var menuMode = new ToolStripMenuItem(mode.Value);
@@ -2117,55 +2051,38 @@ namespace GHelper
                 contextMenuStrip.Items.Add(menuMode);
             }
 
-            var itemAutoTabletSilent = new ToolStripMenuItem("Auto-Silent Mode in Tablet Posture")
-            {
-                Margin = padding,
-                Checked = AppConfig.Get("auto_tablet_silent", 1) == 1
-            };
-            itemAutoTabletSilent.Click += (s, e) =>
-            {
-                int next = AppConfig.Get("auto_tablet_silent", 1) == 1 ? 0 : 1;
-                AppConfig.Set("auto_tablet_silent", next);
-                Program.toast?.RunToast(next == 1 ? "Auto Tablet Silent Mode: On" : "Auto Tablet Silent Mode: Off", ToastIcon.Touchpad);
-                SetContextMenu();
-            };
-            contextMenuStrip.Items.Add(itemAutoTabletSilent);
-
-            contextMenuStrip.Items.Add("-");
-
             if (isGpuSection)
             {
-                var titleGPU = new ToolStripMenuItem(Properties.Strings.GPUMode);
-                titleGPU.Margin = padding;
-                titleGPU.Enabled = false;
-                contextMenuStrip.Items.Add(titleGPU);
+                var menuGpuSub = new ToolStripMenuItem(Properties.Strings.GPUMode) { Margin = padding };
+                menuGpuSub.DropDown.BackColor = this.BackColor;
+                menuGpuSub.DropDown.ForeColor = this.ForeColor;
 
                 menuEco = new ToolStripMenuItem(Properties.Strings.EcoMode);
                 menuEco.Click += ButtonEco_Click;
                 menuEco.Margin = padding;
                 menuEco.Checked = buttonEco.Activated;
-                contextMenuStrip.Items.Add(menuEco);
+                menuGpuSub.DropDownItems.Add(menuEco);
 
                 menuStandard = new ToolStripMenuItem(Properties.Strings.StandardMode);
                 menuStandard.Click += ButtonStandard_Click;
                 menuStandard.Margin = padding;
                 menuStandard.Checked = buttonStandard.Activated;
-                contextMenuStrip.Items.Add(menuStandard);
+                menuGpuSub.DropDownItems.Add(menuStandard);
 
                 menuUltimate = new ToolStripMenuItem(Properties.Strings.UltimateMode);
                 menuUltimate.Click += ButtonUltimate_Click;
                 menuUltimate.Margin = padding;
                 menuUltimate.Checked = buttonUltimate.Activated;
                 menuUltimate.Visible = isMuxGpu;
-                contextMenuStrip.Items.Add(menuUltimate);
+                menuGpuSub.DropDownItems.Add(menuUltimate);
 
                 menuOptimized = new ToolStripMenuItem(Properties.Strings.Optimized);
                 menuOptimized.Click += ButtonOptimized_Click;
                 menuOptimized.Margin = padding;
                 menuOptimized.Checked = buttonOptimized.Activated;
-                contextMenuStrip.Items.Add(menuOptimized);
+                menuGpuSub.DropDownItems.Add(menuOptimized);
 
-                contextMenuStrip.Items.Add("-");
+                contextMenuStrip.Items.Add(menuGpuSub);
             }
 
             bool xgmConnected = Program.acpi.IsXGConnected() || XGM.IsConnected();
@@ -2326,30 +2243,107 @@ namespace GHelper
                 }
 
                 contextMenuStrip.Items.Add(menuXGM);
-                contextMenuStrip.Items.Add("-");
             }
 
-            // --- Power & Sleep Submenu ---
-            var menuPower = new ToolStripMenuItem("Power & Sleep");
-            menuPower.Margin = padding;
-            menuPower.DropDown.BackColor = this.BackColor;
-            menuPower.DropDown.ForeColor = this.ForeColor;
+            contextMenuStrip.Items.Add("-");
+
+            // --- 1-Click Scenario Presets Submenu ---
+            string scenarioLabel = !string.IsNullOrEmpty(FlowFeaturesHelper.ActiveScenarioName)
+                ? $"Quick Scenarios ({FlowFeaturesHelper.ActiveScenarioName})"
+                : "Quick Scenarios (1-Click Presets)";
+            var menuScenarios = new ToolStripMenuItem(scenarioLabel) { Margin = padding };
+            menuScenarios.DropDown.BackColor = this.BackColor;
+            menuScenarios.DropDown.ForeColor = this.ForeColor;
+
+            bool hasMiniled = ScreenControl.IsMiniledSupported();
+            int maxHz = AppConfig.Get("max_frequency", 165);
+
+            var scGaming = new ToolStripMenuItem(hasMiniled
+                ? $"Gaming Unleashed (Turbo • {maxHz}Hz+OD • 512Z Mini-LED)"
+                : $"Gaming Unleashed (Turbo • {maxHz}Hz+OD)")
+            {
+                Margin = padding,
+                Checked = FlowFeaturesHelper.ActiveScenarioName == "Gaming Unleashed"
+            };
+            scGaming.Click += (s, e) => FlowFeaturesHelper.ApplyScenario(ScenarioPreset.Gaming);
+            menuScenarios.DropDownItems.Add(scGaming);
+
+            var scCreator = new ToolStripMenuItem(hasMiniled
+                ? "HDR Creator Studio (Balanced • HDR • 512Z • DCI-P3)"
+                : $"HDR Creator Studio (Balanced • HDR • {maxHz}Hz • DCI-P3)")
+            {
+                Margin = padding,
+                Checked = FlowFeaturesHelper.ActiveScenarioName == "HDR Creator Studio"
+            };
+            scCreator.Click += (s, e) => FlowFeaturesHelper.ApplyScenario(ScenarioPreset.CreatorHDR);
+            menuScenarios.DropDownItems.Add(scCreator);
+
+            var scStudy = new ToolStripMenuItem(hasMiniled
+                ? "Silent Study / Eco (Silent • 60Hz • 1Z Clarity)"
+                : "Silent Study / Eco (Silent • 60Hz • Eco)")
+            {
+                Margin = padding,
+                Checked = FlowFeaturesHelper.ActiveScenarioName == "Silent Study / Eco"
+            };
+            scStudy.Click += (s, e) => FlowFeaturesHelper.ApplyScenario(ScenarioPreset.SilentStudy);
+            menuScenarios.DropDownItems.Add(scStudy);
+
+            var scTablet = new ToolStripMenuItem(hasMiniled
+                ? "Tablet / Stylus Note (Silent • Pen-Only • 1Z • Auto-Rotate)"
+                : "Tablet / Stylus Note (Silent • Pen-Only • Auto-Rotate)")
+            {
+                Margin = padding,
+                Checked = FlowFeaturesHelper.ActiveScenarioName == "Tablet / Stylus Note"
+            };
+            scTablet.Click += (s, e) => FlowFeaturesHelper.ApplyScenario(ScenarioPreset.TabletNote);
+            menuScenarios.DropDownItems.Add(scTablet);
+
+            if (FlowFeaturesHelper.HasScenarioUndo)
+            {
+                menuScenarios.DropDownItems.Add("-");
+                var scUndo = new ToolStripMenuItem("Undo Last Scenario (Restore Previous Settings)") { Margin = padding };
+                scUndo.Click += (s, e) => FlowFeaturesHelper.UndoScenario();
+                menuScenarios.DropDownItems.Add(scUndo);
+            }
+
+            contextMenuStrip.Items.Add(menuScenarios);
+
+            contextMenuStrip.Items.Add("-");
+
+            // --- Grouped navigation submenus (added in display order; content blocks below fill them) ---
+            int batHeaderLimit = BatteryControl.chargeFull ? 100 : AppConfig.Get("charge_limit", 85);
+            var menuBatteryPower = new ToolStripMenuItem($"Battery && Power ({batHeaderLimit}%)") { Margin = padding };
+            var menuDisplayTouch = new ToolStripMenuItem("Display && Touch") { Margin = padding };
+            var menuLighting = new ToolStripMenuItem("Lighting && Colors") { Margin = padding };
+            var menuAudioMic = new ToolStripMenuItem("Audio && Microphone") { Margin = padding };
+            var menuHardware = new ToolStripMenuItem("Hardware && Memory") { Margin = padding };
+            var menuAutomations = new ToolStripMenuItem("Smart Automations") { Margin = padding };
+            var menuOverlaySub = new ToolStripMenuItem(AppConfig.IsOverlay() ? "HUD Overlay (On)" : "HUD Overlay (Off)") { Margin = padding };
+            var menuAppearance = new ToolStripMenuItem("Appearance && Logs") { Margin = padding };
+            foreach (var menuGroup in new ToolStripMenuItem[] { menuBatteryPower, menuDisplayTouch, menuLighting, menuAudioMic, menuHardware, menuAutomations, menuOverlaySub, menuAppearance })
+            {
+                menuGroup.DropDown.BackColor = this.BackColor;
+                menuGroup.DropDown.ForeColor = this.ForeColor;
+                contextMenuStrip.Items.Add(menuGroup);
+            }
+
+            // --- Power & Sleep items → Battery & Power group ---
 
             var menuSleepNow = new ToolStripMenuItem("Sleep Now") { Margin = padding };
             menuSleepNow.Click += (s, e) =>
             {
                 Application.SetSuspendState(PowerState.Suspend, false, false);
             };
-            menuPower.DropDownItems.Add(menuSleepNow);
+            menuBatteryPower.DropDownItems.Add(menuSleepNow);
 
             var menuHibernateNow = new ToolStripMenuItem("Hibernate Now") { Margin = padding };
             menuHibernateNow.Click += (s, e) =>
             {
                 Application.SetSuspendState(PowerState.Hibernate, false, false);
             };
-            menuPower.DropDownItems.Add(menuHibernateNow);
+            menuBatteryPower.DropDownItems.Add(menuHibernateNow);
 
-            menuPower.DropDownItems.Add("-");
+            menuBatteryPower.DropDownItems.Add("-");
 
             bool isWinPowerSaver = PowerNative.IsPowerSaverActive();
             var menuWinPowerSaver = new ToolStripMenuItem("Windows Power Saver Mode")
@@ -2366,7 +2360,7 @@ namespace GHelper
                     if (IsHandleCreated) BeginInvoke(() => { VisualiseMicAndPowerSaver(); SetContextMenu(); });
                 });
             };
-            menuPower.DropDownItems.Add(menuWinPowerSaver);
+            menuBatteryPower.DropDownItems.Add(menuWinPowerSaver);
 
             string awakeSuffix = PowerNative.IsKeepAwake ? $" ({PowerNative.GetKeepAwakeShortLabel()})" : "";
             var menuKeepAwake = new ToolStripMenuItem("Keep Awake (Caffeine)" + awakeSuffix)
@@ -2405,9 +2399,9 @@ namespace GHelper
                 };
                 menuKeepAwake.DropDownItems.Add(item);
             }
-            menuPower.DropDownItems.Add(menuKeepAwake);
+            menuBatteryPower.DropDownItems.Add(menuKeepAwake);
 
-            menuPower.DropDownItems.Add("-");
+            menuBatteryPower.DropDownItems.Add("-");
 
             var lidActions = new (int id, string name)[]
             {
@@ -2435,7 +2429,7 @@ namespace GHelper
                 };
                 menuLidAC.DropDownItems.Add(item);
             }
-            menuPower.DropDownItems.Add(menuLidAC);
+            menuBatteryPower.DropDownItems.Add(menuLidAC);
 
             var menuLidDC = new ToolStripMenuItem("When Lid Closed (On Battery)") { Margin = padding };
             menuLidDC.DropDown.BackColor = this.BackColor;
@@ -2454,9 +2448,9 @@ namespace GHelper
                 };
                 menuLidDC.DropDownItems.Add(item);
             }
-            menuPower.DropDownItems.Add(menuLidDC);
+            menuBatteryPower.DropDownItems.Add(menuLidDC);
 
-            menuPower.DropDownItems.Add("-");
+            menuBatteryPower.DropDownItems.Add("-");
 
             // Adaptive Brightness
             var menuAdaptive = new ToolStripMenuItem("Adaptive Screen Brightness") { Margin = padding };
@@ -2485,7 +2479,7 @@ namespace GHelper
             };
             menuAdaptive.DropDownItems.Add(menuAdaptDC);
 
-            menuPower.DropDownItems.Add(menuAdaptive);
+            menuBatteryPower.DropDownItems.Add(menuAdaptive);
 
             // Auto Keyboard Backlight
             bool autoKbd = AppConfig.Is("auto_keyboard_backlight");
@@ -2503,7 +2497,7 @@ namespace GHelper
                 Program.toast?.RunToast(next ? "Auto Keyboard Backlight: On" : "Auto Keyboard Backlight: Off");
                 SetContextMenu();
             };
-            menuPower.DropDownItems.Add(menuAutoKbd);
+            menuLighting.DropDownItems.Add(menuAutoKbd);
 
             // Keyboard Backlight Idle Auto-Off Timer (matches right-clicking Backlight label)
             bool onBatMenu = SystemInformation.PowerStatus.PowerLineStatus != PowerLineStatus.Online;
@@ -2530,7 +2524,7 @@ namespace GHelper
                 };
                 menuKbdIdle.DropDownItems.Add(itemKt);
             }
-            menuPower.DropDownItems.Add(menuKbdIdle);
+            menuLighting.DropDownItems.Add(menuKbdIdle);
 
             // Dim screen inactivity timeouts
             var menuDimScreen = new ToolStripMenuItem("Dim Screen After (Inactivity)") { Margin = padding };
@@ -2586,9 +2580,9 @@ namespace GHelper
             }
             menuDimScreen.DropDownItems.Add(menuDimDC);
 
-            menuPower.DropDownItems.Add(menuDimScreen);
+            menuBatteryPower.DropDownItems.Add(menuDimScreen);
 
-            menuPower.DropDownItems.Add("-");
+            menuBatteryPower.DropDownItems.Add("-");
 
             var menuPowerExtra = new ToolStripMenuItem("Power Settings (Extra)...") { Margin = padding };
             menuPowerExtra.Click += (s, e) =>
@@ -2601,15 +2595,9 @@ namespace GHelper
                 extraForm.Show();
                 extraForm.BringToFront();
             };
-            menuPower.DropDownItems.Add(menuPowerExtra);
+            menuBatteryPower.DropDownItems.Add(menuPowerExtra);
 
-            contextMenuStrip.Items.Add(menuPower);
-
-            // --- Battery & Eco ---
-            var menuBatteryLimit = new ToolStripMenuItem("Battery Charge Limit");
-            menuBatteryLimit.Margin = padding;
-            menuBatteryLimit.DropDown.BackColor = this.BackColor;
-            menuBatteryLimit.DropDown.ForeColor = this.ForeColor;
+            // --- Battery & Eco items → Battery & Power group ---
 
             int currentLimit = AppConfig.Get("charge_limit", 85);
             bool isFullCharge = BatteryControl.chargeFull;
@@ -2644,8 +2632,8 @@ namespace GHelper
                 ToolTipText = BatterySessionTracker.GetSparklineSummaryLine2() + " (Click to open Battery Health & Telemetry)"
             };
             itemBatSessionEst.Click += (s, e) => new GHelper.Battery.BatteryHealthForm().ShowDialog(this);
-            menuBatteryLimit.DropDownItems.Add(itemBatSessionEst);
-            menuBatteryLimit.DropDownItems.Add("-");
+            menuBatteryPower.DropDownItems.Add(itemBatSessionEst);
+            menuBatteryPower.DropDownItems.Add("-");
 
             var limitFullOnce = new ToolStripMenuItem("One-Time Full Charge (until unplugged)") { Checked = isFullCharge, Margin = padding };
             limitFullOnce.Click += (s, e) =>
@@ -2656,8 +2644,8 @@ namespace GHelper
                 SetContextMenu();
                 Program.toast?.RunToast(BatteryControl.chargeFull ? "One-Time Full Charge: 100%" : $"Battery Limit: {currentLimit}%", ToastIcon.Battery);
             };
-            menuBatteryLimit.DropDownItems.Add(limitFullOnce);
-            menuBatteryLimit.DropDownItems.Add("-");
+            menuBatteryPower.DropDownItems.Add(limitFullOnce);
+            menuBatteryPower.DropDownItems.Add("-");
 
             var menuPauseCharge = new ToolStripMenuItem("Pause Charge (AC Bypass)") { Checked = BatteryControl.chargePaused, Margin = padding };
             menuPauseCharge.Click += (s, e) =>
@@ -2666,7 +2654,7 @@ namespace GHelper
                 VisualiseBatteryOptions();
                 SetContextMenu();
             };
-            menuBatteryLimit.DropDownItems.Add(menuPauseCharge);
+            menuBatteryPower.DropDownItems.Add(menuPauseCharge);
 
             var menuSmartCharge = new ToolStripMenuItem($"Smart Charge (<{BatteryControl.smartChargeMin}%)") { Checked = BatteryControl.smartCharge, Margin = padding };
             menuSmartCharge.DropDown.BackColor = this.BackColor;
@@ -2700,7 +2688,7 @@ namespace GHelper
                 };
                 menuSmartCharge.DropDownItems.Add(itemScMin);
             }
-            menuBatteryLimit.DropDownItems.Add(menuSmartCharge);
+            menuBatteryPower.DropDownItems.Add(menuSmartCharge);
 
             var itemBatNoBoost = new ToolStripMenuItem("Disable CPU Turbo Boost on Battery")
             {
@@ -2715,7 +2703,7 @@ namespace GHelper
                 SetContextMenu();
                 Task.Run(() => { Program.modeControl?.SetPerformanceMode(); });
             };
-            menuBatteryLimit.DropDownItems.Add(itemBatNoBoost);
+            menuAutomations.DropDownItems.Add(itemBatNoBoost);
 
             if (hasMiniled)
             {
@@ -2732,11 +2720,11 @@ namespace GHelper
                     SetContextMenu();
                     Task.Run(() => ScreenControl.AutoScreen());
                 };
-                menuBatteryLimit.DropDownItems.Add(itemBatMiniled);
+                menuAutomations.DropDownItems.Add(itemBatMiniled);
             }
             else
             {
-                var itemBatNoRgb = new ToolStripMenuItem("Auto Disable Keyboard & Rear RGB on Battery")
+                var itemBatNoRgb = new ToolStripMenuItem("Auto Disable Keyboard && Rear RGB on Battery")
                 {
                     Checked = AppConfig.Is("rgb_battery_off"),
                     Margin = padding
@@ -2753,7 +2741,7 @@ namespace GHelper
                         Aura.ApplyRearBrightness();
                     });
                 };
-                menuBatteryLimit.DropDownItems.Add(itemBatNoRgb);
+                menuAutomations.DropDownItems.Add(itemBatNoRgb);
             }
 
             var itemBatNoHdr = new ToolStripMenuItem("Auto Disable HDR on Battery")
@@ -2769,37 +2757,33 @@ namespace GHelper
                 SetContextMenu();
                 Task.Run(() => ScreenControl.AutoScreen());
             };
-            menuBatteryLimit.DropDownItems.Add(itemBatNoHdr);
+            menuAutomations.DropDownItems.Add(itemBatNoHdr);
 
-            menuBatteryLimit.DropDownItems.Add("-");
+            menuBatteryPower.DropDownItems.Add("-");
 
             var limit80 = new ToolStripMenuItem("80% (Maximum Longevity)") { Checked = !isFullCharge && currentLimit == 80, Margin = padding };
             limit80.Click += (s, e) => updateBatteryLimit(80);
-            menuBatteryLimit.DropDownItems.Add(limit80);
+            menuBatteryPower.DropDownItems.Add(limit80);
 
             var limit85 = new ToolStripMenuItem("85% (Balanced Daily)") { Checked = !isFullCharge && currentLimit == 85, Margin = padding };
             limit85.Click += (s, e) => updateBatteryLimit(85);
-            menuBatteryLimit.DropDownItems.Add(limit85);
+            menuBatteryPower.DropDownItems.Add(limit85);
 
             var limit100 = new ToolStripMenuItem("100% (Full Capacity)") { Checked = isFullCharge || currentLimit == 100, Margin = padding };
             limit100.Click += (s, e) => updateBatteryLimit(100);
-            menuBatteryLimit.DropDownItems.Add(limit100);
+            menuBatteryPower.DropDownItems.Add(limit100);
 
-            menuBatteryLimit.DropDownItems.Add("-");
+            menuBatteryPower.DropDownItems.Add("-");
             var itemBatReport = new ToolStripMenuItem("Generate Windows Battery Report (HTML)") { Margin = padding };
             itemBatReport.Click += (s, e) => BatteryControl.BatteryReport();
-            menuBatteryLimit.DropDownItems.Add(itemBatReport);
-
-            contextMenuStrip.Items.Add(menuBatteryLimit);
+            menuBatteryPower.DropDownItems.Add(itemBatReport);
 
             var menuTravelMode = new ToolStripMenuItem("Ultra-Eco Travel Mode") { Checked = TravelMode.IsActive, Margin = padding };
             menuTravelMode.Click += (s, e) =>
             {
                 TravelMode.Toggle();
             };
-            contextMenuStrip.Items.Add(menuTravelMode);
-
-            contextMenuStrip.Items.Add("-");
+            menuBatteryPower.DropDownItems.Add(menuTravelMode);
 
             // --- Hardware & System Tuning ---
             if (Program.acpi.IsSupported(AsusACPI.ScreenMiniled1) || Program.acpi.IsSupported(AsusACPI.ScreenMiniled2))
@@ -2851,7 +2835,7 @@ namespace GHelper
                 menuMiniled.DropDownItems.Add(menuAutoHdrMiniled);
 
                 menuMiniled.DropDownItems.Add("-");
-                var itemMledPresetHeader = new ToolStripMenuItem("Blooming / Halo & Brightness Presets") { Enabled = false, Margin = padding };
+                var itemMledPresetHeader = new ToolStripMenuItem("Blooming / Halo && Brightness Presets") { Enabled = false, Margin = padding };
                 menuMiniled.DropDownItems.Add(itemMledPresetHeader);
 
                 void ApplyMiniLedScenePreset(int mledZone, int brightnessPct, bool enableHdr, string label)
@@ -2883,7 +2867,7 @@ namespace GHelper
                 itemCinemaMax.Click += (s, e) => ApplyMiniLedScenePreset(1, 100, true, "HDR Cinema Max (512Z • HDR • 100%)");
                 menuMiniled.DropDownItems.Add(itemCinemaMax);
 
-                contextMenuStrip.Items.Add(menuMiniled);
+                menuDisplayTouch.DropDownItems.Add(menuMiniled);
             }
 
             if (VisualControl.IsEnabled())
@@ -2917,9 +2901,10 @@ namespace GHelper
                         };
                         menuGamut.DropDownItems.Add(itemG);
                     }
-                    contextMenuStrip.Items.Add(menuGamut);
+                    menuDisplayTouch.DropDownItems.Add(menuGamut);
                 }
             }
+
 
             if (PawnIO.CpuInfo.IsAMD)
             {
@@ -2976,7 +2961,7 @@ namespace GHelper
                     }
                     menuVram.DropDownItems.Add(menuZ13Tier);
 
-                    contextMenuStrip.Items.Add(menuVram);
+                    menuHardware.DropDownItems.Add(menuVram);
                 }
             }
 
@@ -3042,7 +3027,7 @@ namespace GHelper
                     menuUV.DropDownItems.Add(uvCustom);
                 }
 
-                contextMenuStrip.Items.Add(menuUV);
+                menuHardware.DropDownItems.Add(menuUV);
             }
 
             if (Program.acpi.IsSupported(AsusACPI.FanHysteresis))
@@ -3060,8 +3045,9 @@ namespace GHelper
                     Program.toast?.RunToast(next ? "Smart Fan Hysteresis: Anti-Revving Enabled" : "Smart Fan Hysteresis: Stock (EC Default)");
                     SetContextMenu();
                 };
-                contextMenuStrip.Items.Add(menuHyst);
+                menuHardware.DropDownItems.Add(menuHyst);
             }
+
 
             var curTouchMode = _cachedTouchPenMode ?? TouchPenMode.TouchAndPen;
             var menuTouchPen = new ToolStripMenuItem("Touch / Pen Mode") { Margin = padding };
@@ -3109,11 +3095,7 @@ namespace GHelper
             };
             menuTouchPen.DropDownItems.Add(itemAutoPenApps);
 
-            contextMenuStrip.Items.Add(menuTouchPen);
-
-            var menuAudioMic = new ToolStripMenuItem("Audio & Microphone") { Margin = padding };
-            menuAudioMic.DropDown.BackColor = this.BackColor;
-            menuAudioMic.DropDown.ForeColor = this.ForeColor;
+            menuDisplayTouch.DropDownItems.Add(menuTouchPen);
 
             var itemToggleMic = new ToolStripMenuItem("Toggle Microphone Mute")
             {
@@ -3137,12 +3119,11 @@ namespace GHelper
                 });
             };
             menuAudioMic.DropDownItems.Add(itemCycleAudio);
-            contextMenuStrip.Items.Add(menuAudioMic);
 
             if (AutoRotationControl.IsSupported())
             {
                 int curOrient = AutoRotationControl.GetOrientation();
-                var menuRotation = new ToolStripMenuItem($"Screen Rotation & Orientation ({AutoRotationControl.GetOrientationLabel(curOrient)})")
+                var menuRotation = new ToolStripMenuItem($"Screen Rotation && Orientation ({AutoRotationControl.GetOrientationLabel(curOrient)})")
                 {
                     Margin = padding
                 };
@@ -3212,8 +3193,22 @@ namespace GHelper
                 };
                 menuRotation.DropDownItems.Add(itemAutoTabletRot);
 
-                contextMenuStrip.Items.Add(menuRotation);
+                menuDisplayTouch.DropDownItems.Add(menuRotation);
             }
+
+            var itemAutoTabletSilent = new ToolStripMenuItem("Auto-Silent Mode in Tablet Posture")
+            {
+                Margin = padding,
+                Checked = AppConfig.Get("auto_tablet_silent", 1) == 1
+            };
+            itemAutoTabletSilent.Click += (s, e) =>
+            {
+                int next = AppConfig.Get("auto_tablet_silent", 1) == 1 ? 0 : 1;
+                AppConfig.Set("auto_tablet_silent", next);
+                Program.toast?.RunToast(next == 1 ? "Auto Tablet Silent Mode: On" : "Auto Tablet Silent Mode: Off", ToastIcon.Touchpad);
+                SetContextMenu();
+            };
+            menuAutomations.DropDownItems.Add(itemAutoTabletSilent);
 
             var menuGameMode = new ToolStripMenuItem("Auto Game Mode (Turbo in AAA / Silent 35W in Indie)");
             menuGameMode.Margin = padding;
@@ -3224,14 +3219,14 @@ namespace GHelper
                 GameWatcher.Toggle(menuGameMode.Checked);
                 Program.toast?.RunToast(menuGameMode.Checked ? "Auto Game Mode Enabled" : "Auto Game Mode Disabled");
             };
-            contextMenuStrip.Items.Add(menuGameMode);
+            menuAutomations.DropDownItems.Add(menuGameMode);
 
-            var menuAppRules = new ToolStripMenuItem("Per-App Custom Performance & Fan Profiles (.exe Rules)...")
+            var menuAppRules = new ToolStripMenuItem("Per-App Custom Performance && Fan Profiles (.exe Rules)...")
             {
                 Margin = padding
             };
             menuAppRules.Click += (s, e) => AppProfileRulesForm.ShowManager(this);
-            contextMenuStrip.Items.Add(menuAppRules);
+            menuAutomations.DropDownItems.Add(menuAppRules);
 
             var menuCreatorAuto = new ToolStripMenuItem(hasMiniled
                 ? "Auto Creator Profile (512Z Mini-LED in Creative Apps)"
@@ -3247,7 +3242,7 @@ namespace GHelper
                 Program.toast?.RunToast(next ? "Auto Creator Profile: Enabled" : "Auto Creator Profile: Disabled");
                 SetContextMenu();
             };
-            contextMenuStrip.Items.Add(menuCreatorAuto);
+            menuAutomations.DropDownItems.Add(menuCreatorAuto);
 
             // External Monitor DDC/CI Brightness (ONLY shown when an external display is connected)
             if (ExternalDisplayBrightness.HasExternalDisplayConnected())
@@ -3293,7 +3288,7 @@ namespace GHelper
                     SetContextMenu();
                 };
                 menuExtDisplay.DropDownItems.Add(itemSyncExt);
-                contextMenuStrip.Items.Add(menuExtDisplay);
+                menuDisplayTouch.DropDownItems.Add(menuExtDisplay);
             }
 
             // Wi-Fi Low-Latency Gaming & Anti-Ping-Spike Submenu
@@ -3327,7 +3322,7 @@ namespace GHelper
                 SetContextMenu();
             };
             menuWifi.DropDownItems.Add(itemWifiAutoGame);
-            contextMenuStrip.Items.Add(menuWifi);
+            menuAutomations.DropDownItems.Add(menuWifi);
 
             // Convertible Posture OSD Pill Submenu
             var menuPosture = new ToolStripMenuItem("Convertible Posture Touch Bar") { Margin = padding };
@@ -3351,12 +3346,9 @@ namespace GHelper
                 SetContextMenu();
             };
             menuPosture.DropDownItems.Add(itemAutoPostureOsd);
-            contextMenuStrip.Items.Add(menuPosture);
+            menuAutomations.DropDownItems.Add(menuPosture);
 
-            // --- Appearance, Tray Telemetry, Smart Alerts & Backup Submenu ---
-            var menuAppearance = new ToolStripMenuItem("Appearance, Tray & Smart Alerts") { Margin = padding };
-            menuAppearance.DropDown.BackColor = this.BackColor;
-            menuAppearance.DropDown.ForeColor = this.ForeColor;
+            // --- Appearance & Logs items → Appearance group ---
 
             // 1. Live Tray Icon Telemetry
             var menuTrayMode = new ToolStripMenuItem("Tray Icon Display") { Margin = padding };
@@ -3391,7 +3383,7 @@ namespace GHelper
             menuAppearance.DropDownItems.Add(menuTrayMode);
 
             // 2. Theme & Color Style
-            var menuStyle = new ToolStripMenuItem("UI Theme & Style") { Margin = padding };
+            var menuStyle = new ToolStripMenuItem("UI Theme && Style") { Margin = padding };
             menuStyle.DropDown.BackColor = this.BackColor;
             menuStyle.DropDown.ForeColor = this.ForeColor;
             string curStyle = AppConfig.GetString("theme")?.ToLower() ?? "default";
@@ -3586,8 +3578,6 @@ namespace GHelper
             itemImportCfg.Click += (s, e) => FlowFeaturesHelper.ImportSettingsBackup(this);
             menuAppearance.DropDownItems.Add(itemImportCfg);
 
-            contextMenuStrip.Items.Add(menuAppearance);
-
             var menuTrimRam = new ToolStripMenuItem("Trim Standby Memory (Free RAM)");
             menuTrimRam.Margin = padding;
             menuTrimRam.Click += (s, e) =>
@@ -3598,7 +3588,7 @@ namespace GHelper
                     Program.toast?.RunToast($"RAM Trimmed: Freed ~{freedMB} MB");
                 });
             };
-            contextMenuStrip.Items.Add(menuTrimRam);
+            menuHardware.DropDownItems.Add(menuTrimRam);
 
             var menuFanRpmToggle = new ToolStripMenuItem("Fan Speed Display: Show RPM (vs %)")
             {
@@ -3610,30 +3600,28 @@ namespace GHelper
                 LabelCPUFan_Click(s, e);
                 SetContextMenu();
             };
-            contextMenuStrip.Items.Add(menuFanRpmToggle);
-
-            contextMenuStrip.Items.Add("-");
+            menuOverlaySub.DropDownItems.Add(menuFanRpmToggle);
 
             // --- Display OSD & Tools ---
             var menuOverlay = new ToolStripMenuItem(Properties.Strings.Overlay);
             menuOverlay.Click += (sender, args) => ToggleOverlay();
             menuOverlay.Margin = padding;
             menuOverlay.Checked = AppConfig.IsOverlay();
-            contextMenuStrip.Items.Add(menuOverlay);
+            menuOverlaySub.DropDownItems.Add(menuOverlay);
 
             var menuOverlayConfig = new ToolStripMenuItem("Configure Hardware Overlay...")
             {
                 Margin = padding
             };
             menuOverlayConfig.Click += ButtonOverlay_Click;
-            contextMenuStrip.Items.Add(menuOverlayConfig);
+            menuOverlaySub.DropDownItems.Add(menuOverlayConfig);
 
             var menuOverlayGameOnly = new ToolStripMenuItem(Properties.Strings.OverlayOnlyInGames);
             menuOverlayGameOnly.Click += (sender, args) => ToggleOverlayGameOnly();
             menuOverlayGameOnly.Margin = padding;
             menuOverlayGameOnly.Checked = AppConfig.IsOverlayGameOnly();
             menuOverlayGameOnly.Enabled = AppConfig.IsOverlay();
-            contextMenuStrip.Items.Add(menuOverlayGameOnly);
+            menuOverlaySub.DropDownItems.Add(menuOverlayGameOnly);
 
             var bwIcon = new ToolStripMenuItem(Properties.Strings.BWTrayIcon);
             bwIcon.Margin = padding;
@@ -3644,7 +3632,11 @@ namespace GHelper
                 AppConfig.Set("bw_icon", bwIcon.Checked ? 1 : 0);
                 VisualiseIcon();
             };
-            contextMenuStrip.Items.Add(bwIcon);
+            menuAppearance.DropDownItems.Add(bwIcon);
+
+            var itemOpenMain = new ToolStripMenuItem("Open G-Helper") { Margin = padding };
+            itemOpenMain.Click += (s, e) => Program.SettingsToggle(false);
+            contextMenuStrip.Items.Add(itemOpenMain);
 
             var menuExtraSettings = new ToolStripMenuItem(Properties.Strings.ExtraSettings + "...") { Margin = padding };
             menuExtraSettings.Click += (s, e) =>
@@ -5058,11 +5050,16 @@ namespace GHelper
 
                 _comboVramMain = new GHelper.UI.RComboBox
                 {
-                    Dock = DockStyle.Top,
-                    Margin = new Padding(4, 6, 4, 4),
+                    Dock = DockStyle.Fill,
+                    Margin = buttonScreenAuto.Margin,
                     DropDownStyle = ComboBoxStyle.DropDownList,
                     FlatStyle = FlatStyle.Flat,
-                    Font = comboKeyboard.Font
+                    Font = comboKeyboard.Font,
+                    BackColor = RForm.buttonMain,
+                    ForeColor = RForm.foreMain,
+                    BorderColor = RForm.borderMain,
+                    ButtonColor = RForm.buttonMain,
+                    ArrowColor = RForm.foreMain
                 };
                 _comboVramMain.SelectionChangeCommitted += (s, e) =>
                 {
@@ -5116,12 +5113,19 @@ namespace GHelper
 
             if (_comboVramMain != null)
             {
+                // Re-apply theme colors so the combo always matches the preset buttons
+                _comboVramMain.BackColor = RForm.buttonMain;
+                _comboVramMain.ForeColor = RForm.foreMain;
+                _comboVramMain.ButtonColor = RForm.buttonMain;
+                _comboVramMain.ArrowColor = RForm.foreMain;
+
                 _suppressVramMainCombo = true;
                 _comboVramMain.Items.Clear();
                 foreach (int opt in _vramMainOptions)
                     _comboVramMain.Items.Add(AsusACPI.FormatVramOptionLabel(opt, _vramMainUnitMb, totalRamGb, compact: true));
                 int selIdx = Array.IndexOf(_vramMainOptions, curVram);
                 _comboVramMain.SelectedIndex = selIdx >= 0 ? selIdx : 0;
+                _comboVramMain.BorderColor = selIdx >= 0 ? colorStandard : RForm.borderMain;
                 toolTip.SetToolTip(_comboVramMain, $"Select any VRAM allocation for {totalRamGb}GB Flow Z13 (Applied Live — up to {(totalRamGb >= 128 ? "112 GB" : totalRamGb >= 64 ? "48 GB" : "24 GB")})");
                 _suppressVramMainCombo = false;
             }
